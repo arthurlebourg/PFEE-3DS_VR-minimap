@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import type { EditModeState } from './editMode.js';
+import { isActionFlashing, type ConfigAction, type EditModeState, type EditPanel } from './editMode.js';
 import { HUD_RENDER_ORDER } from './minimap.js';
-import { EDITABLE_PARAMS, PARAM_CATEGORIES, type ParamCategory, getConfigRows, resetToDefaults, toggleCategory } from './editMode.js';
+import { EDITABLE_PARAMS, PARAM_CATEGORIES, type ParamCategory, getConfigRows, getRebuildAction, resetToDefaults, toggleCategory } from './editMode.js';
 import {
     type MapContext,
     selectNextFloor, toggleAxisMode, nudgeVerticalStep, nudgeHorizontal, cancelPreview, hasPendingPreview,
 } from './floorAdjust.js';
+import { MINIMAP_DISPLAY_MODES, type MinimapDisplayMode, type VRMinimap3D } from './minimap3D.ts';
 
 // Desktop panel (HTML overlay)
 
@@ -15,20 +16,24 @@ export interface DesktopConfigPanel {
 }
 
 /**
- * HTML overlay with two tabs: config sliders + Rebuild, and floor repositioning.
+ * HTML overlay with three tabs: config sliders, floor repositioning, and 3D minimap tuning.
  * Shown/hidden by the caller toggling state.active and calling sync()
  * @param state edit mode state, mutated as the user interacts with the panel
- * @param onRebuildConfig called when the Rebuild button is clicked
+ * @param onRebuildConfig called when the Rebuild button is clicked (also while rebuilding: restarts with the edited config)
+ * @param onCancelBuild called when the Stop button is clicked, shown while rebuilding
  * @param onSaveMap called when the Save map button is clicked
  * @param onConfirmFloorMove called when the floor-move Confirm button is clicked
  * @param getMapContext returns the current floor list + grid size
+ * @param getVRMinimap3D returns the live VRMinimap3D instance
  */
 export function createDesktopConfigPanel(
     state: EditModeState,
     onRebuildConfig: () => void,
+    onCancelBuild: () => void,
     onSaveMap: () => void,
     onConfirmFloorMove: () => void,
     getMapContext: () => MapContext,
+    getVRMinimap3D?: () => VRMinimap3D | null,
 ): DesktopConfigPanel {
     const panel = document.createElement('div');
     Object.assign(panel.style, {
@@ -61,10 +66,13 @@ export function createDesktopConfigPanel(
     }
     const configTabBtn = makeTabBtn('Config');
     const floorsTabBtn = makeTabBtn('Étages');
+    const minimapTabBtn = makeTabBtn('Minimap 3D');
     configTabBtn.addEventListener('click', () => { state.panel = 'config'; sync(); });
     floorsTabBtn.addEventListener('click', () => { state.panel = 'floors'; sync(); });
+    minimapTabBtn.addEventListener('click', () => { state.panel = 'minimap3d'; sync(); });
     tabsRow.appendChild(configTabBtn);
     tabsRow.appendChild(floorsTabBtn);
+    tabsRow.appendChild(minimapTabBtn);
     panel.appendChild(tabsRow);
 
     // Save is global — available from either tab
@@ -141,7 +149,6 @@ export function createDesktopConfigPanel(
     }
 
     const rebuildBtn = document.createElement('button');
-    rebuildBtn.textContent = 'Rebuild minimap';
     Object.assign(rebuildBtn.style, {
         marginTop: '6px', width: '100%', padding: '6px',
         background: '#2a6', color: '#fff', border: 'none',
@@ -149,6 +156,16 @@ export function createDesktopConfigPanel(
     });
     rebuildBtn.addEventListener('click', onRebuildConfig);
     configSection.appendChild(rebuildBtn);
+
+    const cancelBuildBtn = document.createElement('button');
+    cancelBuildBtn.textContent = '■ Arrêter le calcul';
+    Object.assign(cancelBuildBtn.style, {
+        marginTop: '6px', width: '100%', padding: '6px',
+        background: '#a33', color: '#fff', border: 'none',
+        borderRadius: '4px', cursor: 'pointer', fontFamily: 'monospace',
+    });
+    cancelBuildBtn.addEventListener('click', onCancelBuild);
+    configSection.appendChild(cancelBuildBtn);
 
     const resetBtn = document.createElement('button');
     resetBtn.textContent = '↺ Défauts';
@@ -163,6 +180,13 @@ export function createDesktopConfigPanel(
     const configStatus = document.createElement('div');
     Object.assign(configStatus.style, { marginTop: '6px', color: '#888' });
     configSection.appendChild(configStatus);
+
+    const buildTrack = document.createElement('div');
+    Object.assign(buildTrack.style, { height: '4px', marginTop: '4px', borderRadius: '2px', background: '#333', overflow: 'hidden' });
+    const buildFill = document.createElement('div');
+    Object.assign(buildFill.style, { height: '100%', width: '0%', background: '#88aaff' });
+    buildTrack.appendChild(buildFill);
+    configSection.appendChild(buildTrack);
 
     // Floors section
     const floorsSection = document.createElement('div');
@@ -273,6 +297,180 @@ export function createDesktopConfigPanel(
     floorActionsRow.appendChild(cancelBtn);
     floorsSection.appendChild(floorActionsRow);
 
+    // Minimap 3D section
+    const minimapSection = document.createElement('div');
+    minimapSection.style.display = 'none';
+    panel.appendChild(minimapSection);
+
+    const mmTitle = document.createElement('div');
+    mmTitle.textContent = 'Minimap 3D — Réglages en direct';
+    Object.assign(mmTitle.style, { marginBottom: '8px', color: '#00f0ff', fontWeight: 'bold' });
+    minimapSection.appendChild(mmTitle);
+
+    // Display mode (also V on desktop, right stick click in VR)
+    const displayLabel = document.createElement('div');
+    displayLabel.textContent = 'Affichage (V / stick droit) :';
+    Object.assign(displayLabel.style, { color: '#888', marginBottom: '4px' });
+    minimapSection.appendChild(displayLabel);
+
+    const displayRow = document.createElement('div');
+    Object.assign(displayRow.style, { display: 'flex', gap: '4px', marginBottom: '8px' });
+    const displayLabels: Record<MinimapDisplayMode, string> = { solid: 'Plein', room: 'Pièce', roomAndNeighbours: 'Pièce + voisines' };
+    const displayBtns = new Map<MinimapDisplayMode, HTMLButtonElement>();
+    for (const mode of MINIMAP_DISPLAY_MODES) {
+        const btn = makeSmallBtn(displayLabels[mode]);
+        btn.addEventListener('click', () => getVRMinimap3D?.()?.setDisplayMode(mode));
+        displayRow.appendChild(btn);
+        displayBtns.set(mode, btn);
+    }
+    minimapSection.appendChild(displayRow);
+
+    function createMinimapSlider(
+        label: string, min: number, max: number, step: number, defaultVal: number,
+        unit: string, onChange: (val: number) => void
+    ) {
+        const row = document.createElement('div');
+        row.style.marginBottom = '6px';
+        const lbl = document.createElement('label');
+        Object.assign(lbl.style, { display: 'flex', justifyContent: 'space-between' });
+        lbl.textContent = label;
+        const valSpan = document.createElement('span');
+        valSpan.textContent = `${defaultVal.toFixed(step < 0.01 ? 3 : 2)}${unit}`;
+        lbl.appendChild(valSpan);
+        row.appendChild(lbl);
+
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.min = String(min);
+        input.max = String(max);
+        input.step = String(step);
+        input.value = String(defaultVal);
+        input.style.width = '100%';
+        input.addEventListener('input', () => {
+            const v = parseFloat(input.value);
+            valSpan.textContent = `${v.toFixed(step < 0.01 ? 3 : 2)}${unit}`;
+            onChange(v);
+        });
+        row.appendChild(input);
+        minimapSection.appendChild(row);
+
+        return {
+            setVal: (v: number) => {
+                input.value = String(v);
+                valSpan.textContent = `${v.toFixed(step < 0.01 ? 3 : 2)}${unit}`;
+            }
+        };
+    }
+
+    let liveOffsetX = -0.22;
+    let liveOffsetY = -0.18;
+    let liveOffsetZ = -0.55;
+    let livePitch = 55;
+    let liveYaw = 20;
+    let liveSize = 0.14;
+
+    const sliderX = createMinimapSlider('Position X (Gauche / Droite)', -0.60, 0.60, 0.01, liveOffsetX, 'm', (v) => {
+        liveOffsetX = v;
+        const mm = getVRMinimap3D?.();
+        if (mm) mm.setWristOffset(liveOffsetX, liveOffsetY, liveOffsetZ);
+    });
+
+    const sliderY = createMinimapSlider('Position Y (Hauteur)', -0.50, 0.30, 0.01, liveOffsetY, 'm', (v) => {
+        liveOffsetY = v;
+        const mm = getVRMinimap3D?.();
+        if (mm) mm.setWristOffset(liveOffsetX, liveOffsetY, liveOffsetZ);
+    });
+
+    const sliderZ = createMinimapSlider('Position Z (Distance)', -1.00, -0.20, 0.01, liveOffsetZ, 'm', (v) => {
+        liveOffsetZ = v;
+        const mm = getVRMinimap3D?.();
+        if (mm) mm.setWristOffset(liveOffsetX, liveOffsetY, liveOffsetZ);
+    });
+
+    const sliderPitch = createMinimapSlider('Inclinaison Haut/Bas (Pitch)', 0, 90, 1, livePitch, '°', (v) => {
+        livePitch = v;
+        const mm = getVRMinimap3D?.();
+        if (mm) mm.setWristTilt(livePitch, liveYaw);
+    });
+
+    const sliderYaw = createMinimapSlider('Orientation Gauche/Droite (Yaw)', -60, 60, 1, liveYaw, '°', (v) => {
+        liveYaw = v;
+        const mm = getVRMinimap3D?.();
+        if (mm) mm.setWristTilt(livePitch, liveYaw);
+    });
+
+    createMinimapSlider('Taille maquette', 0.08, 0.30, 0.01, liveSize, 'm', (v) => {
+        liveSize = v;
+        const mm = getVRMinimap3D?.();
+        if (mm) mm.setTargetSize(liveSize);
+    });
+
+    // Current floor indicator badge
+    const floorInfoBadge = document.createElement('div');
+    floorInfoBadge.textContent = '🎯 Affichage : Étage actif uniquement';
+    Object.assign(floorInfoBadge.style, {
+        width: '100%', padding: '6px 8px', marginTop: '8px', marginBottom: '8px',
+        background: '#0d2235', color: '#00f0ff', border: '1px solid #164060',
+        borderRadius: '4px', fontFamily: 'monospace', textAlign: 'center', fontSize: '11px',
+    });
+    minimapSection.appendChild(floorInfoBadge);
+
+    // Preset buttons row
+    const presetLabel = document.createElement('div');
+    presetLabel.textContent = 'Positions pré-réglées :';
+    Object.assign(presetLabel.style, { color: '#888', marginBottom: '4px', marginTop: '4px' });
+    minimapSection.appendChild(presetLabel);
+
+    const presetsRow = document.createElement('div');
+    Object.assign(presetsRow.style, { display: 'flex', gap: '4px', marginBottom: '8px' });
+
+    function applyPreset(x: number, y: number, z: number, pitch: number, yaw: number) {
+        liveOffsetX = x; liveOffsetY = y; liveOffsetZ = z; livePitch = pitch; liveYaw = yaw;
+        sliderX.setVal(x);
+        sliderY.setVal(y);
+        sliderZ.setVal(z);
+        sliderPitch.setVal(pitch);
+        sliderYaw.setVal(yaw);
+        const mm = getVRMinimap3D?.();
+        if (mm) {
+            mm.setWristOffset(x, y, z);
+            mm.setWristTilt(pitch, yaw);
+        }
+    }
+
+    const presetBottomLeft = makeSmallBtn('Bas-Gauche');
+    presetBottomLeft.title = 'Vue HUD 3/4 plongeante en bas à gauche (défaut)';
+    presetBottomLeft.addEventListener('click', () => applyPreset(-0.22, -0.18, -0.55, 55, 20));
+    presetsRow.appendChild(presetBottomLeft);
+
+    const presetBottomCenter = makeSmallBtn('Bas-Centre');
+    presetBottomCenter.title = 'Vue HUD centrée sous le regard';
+    presetBottomCenter.addEventListener('click', () => applyPreset(0.00, -0.20, -0.50, 60, 0));
+    presetsRow.appendChild(presetBottomCenter);
+
+    const presetTopDown = makeSmallBtn('Plongeante');
+    presetTopDown.title = 'Vue quasi verticale 2D/3D (80° de pitch)';
+    presetTopDown.addEventListener('click', () => applyPreset(-0.22, -0.18, -0.55, 80, 20));
+    presetsRow.appendChild(presetTopDown);
+
+    minimapSection.appendChild(presetsRow);
+
+    // Copy coords button
+    const copyCoordsBtn = document.createElement('button');
+    copyCoordsBtn.textContent = '📋 Copier coordonnées';
+    Object.assign(copyCoordsBtn.style, {
+        width: '100%', padding: '6px', background: '#222', color: '#00f0ff',
+        border: '1px solid #00f0ff', borderRadius: '4px', cursor: 'pointer', fontFamily: 'monospace',
+    });
+    copyCoordsBtn.addEventListener('click', () => {
+        const text = `wristOffset: new THREE.Vector3(${liveOffsetX.toFixed(3)}, ${liveOffsetY.toFixed(3)}, ${liveOffsetZ.toFixed(3)}), wristRotation: new THREE.Euler(THREE.MathUtils.degToRad(${livePitch}), THREE.MathUtils.degToRad(${liveYaw}), 0)`;
+        navigator.clipboard?.writeText(text);
+        console.log('[Minimap 3D Config]', text);
+        copyCoordsBtn.textContent = '✓ Copié dans presse-papier !';
+        setTimeout(() => { copyCoordsBtn.textContent = '📋 Copier coordonnées'; }, 2000);
+    });
+    minimapSection.appendChild(copyCoordsBtn);
+
     document.body.appendChild(panel);
 
     function sync() {
@@ -280,8 +478,13 @@ export function createDesktopConfigPanel(
 
         configTabBtn.style.background = state.panel === 'config' ? '#2668a6' : '#333';
         floorsTabBtn.style.background = state.panel === 'floors' ? '#2668a6' : '#333';
+        minimapTabBtn.style.background = state.panel === 'minimap3d' ? '#2668a6' : '#333';
         configSection.style.display = state.panel === 'config' ? 'block' : 'none';
         floorsSection.style.display = state.panel === 'floors' ? 'block' : 'none';
+        minimapSection.style.display = state.panel === 'minimap3d' ? 'block' : 'none';
+
+        const displayMode = getVRMinimap3D?.()?.getDisplayMode();
+        for (const [mode, btn] of displayBtns) btn.style.background = mode === displayMode ? '#2668a6' : '#444';
 
         for (const { key } of PARAM_CATEGORIES) {
             const open = state.openCategory === key;
@@ -294,15 +497,33 @@ export function createDesktopConfigPanel(
             inputs[param.key]!.value = String(state.config[param.key]);
             valueLabels[param.key]!.textContent = state.config[param.key].toFixed(2);
         }
-        configStatus.textContent = state.isRebuilding
-            ? 'Reconstruction…'
-            : state.isDirty ? 'Modifié — pense à rebuild' : '';
-
         const { levels } = getMapContext();
+        const hasMap = levels.length > 0;
+        saveBtn.disabled = !hasMap;
+        saveBtn.style.opacity = saveBtn.disabled ? '0.5' : '1';
+        const action = getRebuildAction(state);
+        const percent = Math.round(state.buildProgress * 100);
+
+        rebuildBtn.textContent = action === 'build'
+            ? hasMap ? 'Rebuild minimap' : 'Calculer la carte'
+            : '↻ Relancer avec ces paramètres';
+        // nothing new to apply while rebuilding with the same config
+        rebuildBtn.disabled = action === 'cancel';
+        rebuildBtn.style.opacity = rebuildBtn.disabled ? '0.5' : '1';
+        cancelBuildBtn.style.display = state.isRebuilding ? 'block' : 'none';
+        buildTrack.style.display = state.isRebuilding ? 'block' : 'none';
+        buildFill.style.width = `${percent}%`;
+
+        configStatus.textContent = state.isRebuilding
+            ? `Calcul ${percent} % — ${state.buildLabel}${state.isDirty ? ' (modifié : relance pour appliquer)' : ''}`
+            : state.isDirty ? 'Modifié — pense à rebuild'
+            : hasMap ? '' : 'Aucune carte — lance le calcul';
+        configStatus.style.color = state.isRebuilding || hasMap ? '#888' : '#ff8844';
+
         const level = levels[state.floors.selectedFloorIdx];
-        if (level) {
-            floorLabel.textContent = `Étage ${level.id} — Y=${level.floorY.toFixed(2)}m`;
-        }
+        floorLabel.textContent = level
+            ? `Étage ${level.id} — Y=${level.floorY.toFixed(2)}m`
+            : state.isRebuilding ? 'Carte en cours de calcul…' : 'Aucune carte';
 
         const vertical = state.floors.axisMode === 'vertical';
         axisBtn.textContent = vertical ? 'Axe : Vertical (Y)' : 'Axe : Horizontal (X/Z)';
@@ -333,7 +554,10 @@ export interface VRConfigPanel {
 }
 
 // Canvas pixels per logical pixel: drawing stays in canvasSize units, small texts stay readable in the headset
-const VR_PANEL_PIXEL_RATIO = 2;
+const VR_PANEL_PIXEL_RATIO = 3;
+
+/** Side of the square VR edit panel, in metres: big enough to read without bringing it to the face */
+export const VR_PANEL_SIZE = 0.28;
 
 function prepareCanvas(canvas: HTMLCanvasElement, canvasSize: number): CanvasRenderingContext2D {
     const ctx = canvas.getContext('2d')!;
@@ -342,52 +566,107 @@ function prepareCanvas(canvas: HTMLCanvasElement, canvasSize: number): CanvasRen
     return ctx;
 }
 
-export function createVRConfigPanel(grip: THREE.XRTargetRaySpace, canvasSize = 256): VRConfigPanel {
+/** @param parent the panel is added at its origin, the caller places it */
+export function createVRConfigPanel(parent: THREE.Object3D, canvasSize = 256): VRConfigPanel {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = canvasSize * VR_PANEL_PIXEL_RATIO;
 
     const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
     const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.15, 0.15),
+        new THREE.PlaneGeometry(VR_PANEL_SIZE, VR_PANEL_SIZE),
         new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthTest: false })
     );
-
-    mesh.position.set(0, 0.05, -0.02);
-    mesh.rotation.set(-Math.PI / 2.5, 0, 0);
     mesh.renderOrder = HUD_RENDER_ORDER;
-    grip.add(mesh);
+    parent.add(mesh);
 
     return { mesh, texture, canvas };
 }
 
 // Draw the appropriate sub-panel (config tuning or floor repositioning) for the active tab
+/** What a spot of the VR panel does when the controller's ray clicks it */
+export type PanelTarget =
+    | { kind: 'tab'; panel: EditPanel }
+    /** slider: the param's value bar, from x0 (min) to x1 (max) */
+    | { kind: 'configRow'; index: number; slider?: { x0: number; x1: number } }
+    | { kind: 'floor'; index: number }
+    | { kind: 'cancelFloorMove' }
+    | { kind: 'axis' };
+
+/** Clickable area of the VR panel, in canvasSize units from its top left corner */
+export interface PanelRegion {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    target: PanelTarget;
+}
+
+/**
+ * Draw the appropriate sub-panel (config tuning or floor repositioning) for the active tab
+ * @return its clickable areas, for the controller's ray
+ */
 export function renderConfigPanel(
     state: EditModeState,
     map: MapContext,
     canvas: HTMLCanvasElement,
     canvasSize = 256,
-): void {
-    if (state.panel === 'config') renderConfigParamsPanel(state, canvas, canvasSize);
-    else renderFloorsPanel(state, map, canvas, canvasSize);
+): PanelRegion[] {
+    const regions: PanelRegion[] = [];
+    if (state.panel === 'config') renderConfigParamsPanel(state, map, canvas, canvasSize, regions);
+    else renderFloorsPanel(state, map, canvas, canvasSize, regions);
+    return regions;
 }
 
 const CATEGORY_ROW_H = 20;
 const PARAM_ROW_H = 22;
+const ACTION_ROW_H = 30;
+
+/**
+ * Button of a VR panel (config list's reset / save, floors panel's cancel): greyed when there's nothing to do,
+ * green with its "done" label for a moment after being pressed
+ */
+function drawPanelButton(
+    ctx: CanvasRenderingContext2D, label: string, y: number, h: number, canvasSize: number,
+    { enabled, selected, done }: { enabled: boolean; selected: boolean; done: boolean },
+): void {
+    const x = 12, w = canvasSize - 24, top = y + 4, height = h - 6;
+
+    ctx.fillStyle = done ? '#1f6b3a' : !enabled ? '#2a2a2a' : selected ? '#2668a6' : '#24384d';
+    ctx.fillRect(x, top, w, height);
+    if (selected) {
+        ctx.strokeStyle = '#ffc83c';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x + 1, top + 1, w - 2, height - 2);
+    }
+
+    ctx.fillStyle = enabled || done ? '#fff' : '#666';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, canvasSize / 2, top + height / 2 + 4);
+}
+
+/** Label and state of a button of the VR config list */
+function configActionButton(action: ConfigAction, state: EditModeState, map: MapContext): { label: string; enabled: boolean; done: boolean } {
+    const done = isActionFlashing(state, action);
+    if (action === 'reset') {
+        return { label: done ? 'Valeurs rétablies ✓' : 'Valeurs par défaut', enabled: true, done };
+    }
+    const enabled = map.levelCount > 0;
+    return { label: done ? 'Carte sauvegardée ✓' : enabled ? 'Sauvegarder la carte' : 'Aucune carte à sauvegarder', enabled, done };
+}
 
 /**
  * Draw the config-tuning panel: category headers with the params of the open one, scrolled to keep
  * the selection in view, key hints + status line at the bottom (rebuilding / dirty / up to date)
  */
-function renderConfigParamsPanel(state: EditModeState, canvas: HTMLCanvasElement, canvasSize: number): void {
+function renderConfigParamsPanel(state: EditModeState, map: MapContext, canvas: HTMLCanvasElement, canvasSize: number, regions: PanelRegion[]): void {
     const ctx = prepareCanvas(canvas, canvasSize);
 
     ctx.fillStyle = 'rgba(10,10,10,0.92)';
     ctx.fillRect(0, 0, canvasSize, canvasSize);
 
-    ctx.fillStyle = '#ffee44';
-    ctx.font = 'bold 14px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('EDIT MODE — Config', canvasSize / 2, 20);
+    drawPanelTabs(ctx, state.panel, canvasSize, regions);
 
     // List viewport, between the title and the key hints
     const listTop = 30;
@@ -396,13 +675,17 @@ function renderConfigParamsPanel(state: EditModeState, canvas: HTMLCanvasElement
 
     const rows = getConfigRows(state);
     const selected = Math.min(state.selectedRow, rows.length - 1);
-    const heights = rows.map(row => row.kind === 'category' ? CATEGORY_ROW_H : PARAM_ROW_H);
+    const heights = rows.map(row => row.kind === 'param' ? PARAM_ROW_H : row.kind === 'action' ? ACTION_ROW_H : CATEGORY_ROW_H);
     const tops: number[] = [];
     let contentH = 0;
     for (const h of heights) { tops.push(contentH); contentH += h; }
 
     // Keep the selected row centered when the list is taller than the viewport
-    const scroll = Math.max(0, Math.min(contentH - viewH, tops[selected] + heights[selected] / 2 - viewH / 2));
+    const maxScroll = Math.max(0, contentH - viewH);
+    const scroll = state.selectedByPointer
+        ? Math.min(state.listScroll, maxScroll)
+        : Math.max(0, Math.min(maxScroll, tops[selected] + heights[selected] / 2 - viewH / 2));
+    state.listScroll = scroll;
 
     ctx.save();
     ctx.beginPath();
@@ -413,11 +696,23 @@ function renderConfigParamsPanel(state: EditModeState, canvas: HTMLCanvasElement
         const y = listTop + tops[idx] - scroll;
         const h = heights[idx];
         if (y + h < listTop || y > listBottom) return;
+        // clickable within the list viewport only
+        const top = Math.max(y, listTop), bottom = Math.min(y + h, listBottom);
+        regions.push({
+            x: 6, y: top, w: canvasSize - 12, h: bottom - top,
+            target: { kind: 'configRow', index: idx, slider: row.kind === 'param' ? { x0: 20, x1: canvasSize - 12 } : undefined },
+        });
         const isSelected = idx === selected;
 
-        if (isSelected) {
+        if (isSelected && row.kind !== 'action') {
             ctx.fillStyle = 'rgba(255,200,60,0.2)';
             ctx.fillRect(6, y + 1, canvasSize - 12, h - 2);
+        }
+
+        if (row.kind === 'action') {
+            const { label, enabled, done } = configActionButton(row.action, state, map);
+            drawPanelButton(ctx, label, y, h, canvasSize, { enabled, selected: isSelected, done });
+            return;
         }
 
         if (row.kind === 'category') {
@@ -455,45 +750,99 @@ function renderConfigParamsPanel(state: EditModeState, canvas: HTMLCanvasElement
 
     // More rows above / below
     ctx.fillStyle = '#888';
-    ctx.font = '9px monospace';
+    ctx.font = '10px monospace';
     ctx.textAlign = 'center';
     if (scroll > 0) ctx.fillText('▲', canvasSize / 2, listTop + 7);
     if (scroll < contentH - viewH) ctx.fillText('▼', canvasSize / 2, listBottom - 1);
 
-    ctx.fillText('droite: ↕ sélection · clic stick ouvre/ferme', canvasSize / 2, canvasSize - 48);
-    ctx.fillText('trigger+↔ ajuste · B rebuild', canvasSize / 2, canvasSize - 38);
-    ctx.fillText('gauche: clic stick étages · X save · Y défauts', canvasSize / 2, canvasSize - 28);
+    ctx.fillText('↕ choisir · ↔ onglet · clic valider', canvasSize / 2, canvasSize - 44);
+    ctx.fillText('gâchette+↔ régler · B calcul · A fermer', canvasSize / 2, canvasSize - 30);
 
     ctx.font = 'bold 11px monospace';
-    ctx.fillStyle = state.isRebuilding ? '#ffc83c' : state.isDirty ? '#ff8844' : '#55ff88';
-    ctx.fillText(
-        state.isRebuilding ? 'Reconstruction…' : state.isDirty ? 'bouton B : rebuild' : 'À jour',
-        canvasSize / 2, canvasSize - 12
-    );
+    ctx.fillStyle = state.isRebuilding ? '#ffc83c' : state.isDirty || map.levelCount === 0 ? '#ff8844' : '#55ff88';
+    ctx.fillText(rebuildStatusText(state, map), canvasSize / 2, canvasSize - 12);
+
+    // Progress of the running rebuild, under the status line
+    if (state.isRebuilding) {
+        ctx.fillStyle = '#333';
+        ctx.fillRect(20, canvasSize - 6, canvasSize - 40, 3);
+        ctx.fillStyle = '#ffc83c';
+        ctx.fillRect(20, canvasSize - 6, (canvasSize - 40) * state.buildProgress, 3);
+    }
+}
+
+/** Status line of the VR config panel, ending with what the B button does now */
+function rebuildStatusText(state: EditModeState, map: MapContext): string {
+    const percent = Math.round(state.buildProgress * 100);
+    switch (getRebuildAction(state)) {
+        case 'cancel': return `Calcul ${percent}% · B : arrêter`;
+        case 'restart': return `Calcul ${percent}% · B : relancer`;
+        case 'build':
+            if (map.levelCount === 0) return 'Aucune carte · B : calculer';
+            return state.isDirty ? 'bouton B : rebuild' : 'À jour';
+    }
+}
+
+// Tabs of the VR panel, cycled by the left stick click (the minimap 3D tab is desktop only)
+const VR_PANEL_TABS: { panel: EditPanel; label: string }[] = [
+    { panel: 'config', label: 'Config' },
+    { panel: 'floors', label: 'Étages' },
+];
+
+/** Tab bar at the top of the VR panel: every tab, the shown one highlighted */
+function drawPanelTabs(ctx: CanvasRenderingContext2D, active: EditPanel, canvasSize: number, regions: PanelRegion[]): void {
+    const margin = 6, gap = 4, top = 5, height = 19;
+    const width = (canvasSize - 2 * margin - gap * (VR_PANEL_TABS.length - 1)) / VR_PANEL_TABS.length;
+
+    ctx.textAlign = 'center';
+    VR_PANEL_TABS.forEach(({ panel, label }, i) => {
+        const x = margin + i * (width + gap);
+        const isActive = panel === active;
+        regions.push({ x, y: top, w: width, h: height, target: { kind: 'tab', panel } });
+        ctx.fillStyle = isActive ? '#2668a6' : '#2a2a2a';
+        ctx.fillRect(x, top, width, height);
+        if (isActive) {
+            ctx.fillStyle = '#ffee44';
+            ctx.fillRect(x, top + height - 2, width, 2);
+        }
+        ctx.fillStyle = isActive ? '#fff' : '#888';
+        ctx.font = `${isActive ? 'bold ' : ''}12px monospace`;
+        ctx.fillText(label, x + width / 2, top + 14);
+    });
 }
 
 // Draw the floor-repositioning panel: floor list with the active one highlighted, axis + delta info
-function renderFloorsPanel(state: EditModeState, map: MapContext, canvas: HTMLCanvasElement, canvasSize: number): void {
+function renderFloorsPanel(state: EditModeState, map: MapContext, canvas: HTMLCanvasElement, canvasSize: number, regions: PanelRegion[]): void {
     const ctx = prepareCanvas(canvas, canvasSize);
 
     ctx.fillStyle = 'rgba(10,10,10,0.92)';
     ctx.fillRect(0, 0, canvasSize, canvasSize);
 
-    ctx.fillStyle = '#ffee44';
-    ctx.font = 'bold 14px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('EDIT MODE — Étages', canvasSize / 2, 20);
+    drawPanelTabs(ctx, state.panel, canvasSize, regions);
 
     const rowH = 22;
     const startY = 36;
+
+    if (map.levelCount === 0) {
+        ctx.fillStyle = '#ccc';
+        ctx.font = '12px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(state.isRebuilding ? 'Carte en cours de calcul…' : 'Aucune carte', canvasSize / 2, canvasSize / 2 - 8);
+        ctx.fillStyle = '#888';
+        ctx.font = '10px monospace';
+        ctx.fillText('stick ← : onglet Config', canvasSize / 2, canvasSize / 2 + 12);
+        return;
+    }
 
     map.levels.forEach((level, idx) => {
         // floor 0 (lowest) at the bottom
         const rowFromTop = map.levels.length - 1 - idx;
         const y = startY + rowFromTop * rowH;
         const isSelected = idx === state.floors.selectedFloorIdx;
+        regions.push({ x: 8, y: y - 4, w: canvasSize - 16, h: rowH - 4, target: { kind: 'floor', index: idx } });
 
-        if (isSelected) {
+        // with the cancel button selected, the floor stays the one being moved: no selection fill
+        if (isSelected && !state.floors.cancelSelected) {
             ctx.fillStyle = 'rgba(255,200,60,0.2)';
             ctx.fillRect(8, y - 4, canvasSize - 16, rowH - 4);
         }
@@ -507,7 +856,16 @@ function renderFloorsPanel(state: EditModeState, map: MapContext, canvas: HTMLCa
         ctx.fillText(`Y=${level.floorY.toFixed(2)}m`, canvasSize - 14, y + 12);
     });
 
-    const infoY = startY + map.levels.length * rowH + 14;
+    const cancelH = 26;
+    const pending = hasPendingPreview(state.floors);
+    const cancelDone = isActionFlashing(state, 'cancelFloorMove');
+    const cancelY = startY + map.levels.length * rowH - 4;
+    regions.push({ x: 12, y: cancelY + 4, w: canvasSize - 24, h: cancelH - 6, target: { kind: 'cancelFloorMove' } });
+    drawPanelButton(ctx, cancelDone ? 'Déplacement annulé ✓' : 'Annuler le déplacement', cancelY, cancelH, canvasSize,
+        { enabled: pending, selected: state.floors.cancelSelected, done: cancelDone });
+
+    const infoY = startY + map.levels.length * rowH + cancelH + 10;
+    regions.push({ x: 8, y: infoY - 14, w: canvasSize - 16, h: 20, target: { kind: 'axis' } });
 
     ctx.textAlign = 'center';
     ctx.fillStyle = '#55ddff';
@@ -522,11 +880,10 @@ function renderFloorsPanel(state: EditModeState, map: MapContext, canvas: HTMLCa
     ctx.font = '11px monospace';
     ctx.fillText(`Δ x=${x.toFixed(2)} y=${y.toFixed(2)} z=${z.toFixed(2)}`, canvasSize / 2, infoY + 18);
 
-    ctx.font = '9px monospace';
+    ctx.font = '10px monospace';
     ctx.fillStyle = '#888';
-    ctx.fillText('droite: stick ↕ sélection · stick-clic axe', canvasSize / 2, canvasSize - 48);
-    ctx.fillText('trigger+stick déplace · B confirme', canvasSize / 2, canvasSize - 38);
-    ctx.fillText('gauche: stick-clic config · X save · Y annule', canvasSize / 2, canvasSize - 28);
+    ctx.fillText('↕ étage · ↔ onglet · clic axe', canvasSize / 2, canvasSize - 44);
+    ctx.fillText('gâchette+stick déplacer · B confirmer', canvasSize / 2, canvasSize - 30);
 
     ctx.font = 'bold 11px monospace';
     ctx.fillStyle = hasPendingPreview(state.floors) ? '#ff8844' : '#55ff88';
