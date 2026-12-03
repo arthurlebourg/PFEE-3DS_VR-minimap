@@ -20,8 +20,10 @@ export interface Minimap3DConfig {
     targetSize: number;
     /** Slab thickness in world meters */
     slabHeight: number;
-    /** Fractional gap between adjacent floor cells for holographic grid aesthetics */
+    /** Fractional gap between adjacent floor cells, shows the map grid (only drawn when showGrid) */
     slabGapRatio: number;
+    /** Draw the map's cells apart (debug, with the scene's debug grid), else the floor is one continuous surface */
+    showGrid: boolean;
     /** Wall quad height in world meters */
     wallHeight: number;
     /** Position offset relative to the left grip controller */
@@ -30,6 +32,14 @@ export interface Minimap3DConfig {
     wristRotation: THREE.Euler;
     /** Incline angle (legacy fallback) */
     wristTiltAngle: number;
+    /** In VR: position relative to the left controller grip (grip space: -Z along the controller, +Y above it) */
+    handOffset: THREE.Vector3;
+    /** In VR: rotation relative to the left controller grip, +X pitch tilts the base towards the user */
+    handRotation: THREE.Euler;
+    /** In VR, zoomed in (left grip held): size multiplier of the maquette */
+    handZoomScale: number;
+    /** In VR, zoomed in: position relative to the left controller grip, higher and further so the bigger maquette clears the hand */
+    handZoomOffset: THREE.Vector3;
     /** Color of the active floor slabs */
     activeColor: number;
     /** Opacity of the active floor slabs */
@@ -61,10 +71,15 @@ export const DEFAULT_MINIMAP_3D_CONFIG: Minimap3DConfig = {
     targetSize: 0.14,
     slabHeight: 0.05,
     slabGapRatio: 0.04,
-    wallHeight: 2.2,
+    showGrid: false,
+    wallHeight: 1.0, // half a storey: tall enough to read the rooms, low enough to see into them from above
     wristOffset: new THREE.Vector3(-0.22, -0.18, -0.55),
     wristRotation: new THREE.Euler(THREE.MathUtils.degToRad(55), THREE.MathUtils.degToRad(20), 0),
     wristTiltAngle: THREE.MathUtils.degToRad(55),
+    handOffset: new THREE.Vector3(0, 0.07, -0.05),
+    handRotation: new THREE.Euler(THREE.MathUtils.degToRad(25), 0, 0),
+    handZoomScale: 2.5,
+    handZoomOffset: new THREE.Vector3(0, 0.14, -0.12),
     activeColor: 0x00f0ff,
     activeOpacity: 0.85,
     wallColor: 0xd0f0ff,
@@ -91,6 +106,8 @@ const STAIR_SIDE_SHADE = 0.6;
 const STAIR_DEEP_SHADE = 0.45;
 
 export type UpperFloorsMode = 'dim' | 'hide';
+
+export type MinimapMount = 'head' | 'hand';
 
 export interface Floor3D {
     id: number;
@@ -122,7 +139,25 @@ export interface VRMinimap3D {
     setWristTilt: (pitchDegrees: number, yawDegrees?: number) => void;
     setTargetSize: (sizeMeters: number) => void;
     rebuild: (sceneMap: SceneMap) => void;
-    attachTo: (newParent: THREE.Object3D) => void;
+    /**
+     * Move the maquette under another parent
+     * @param mount 'head': camera HUD pose (wristOffset / wristRotation), 'hand': controller pose (handOffset / handRotation)
+     */
+    attachTo: (newParent: THREE.Object3D, mount?: MinimapMount) => void;
+    /**
+     * Zoom of the maquette held in the hand, from its normal size (0) to handZoomScale (1). No effect on the camera HUD
+     * @param amount in [0, 1], animate it for a smooth zoom
+     */
+    setHandZoom: (amount: number) => void;
+    /**
+     * Point of the shown floor under a ray (pointing at the maquette), null if the ray misses it or the maquette is hidden
+     * @return world: the hit on the maquette; model: the matching point of the model, its y on the floor (or sub-level)
+     */
+    pick: (raycaster: THREE.Raycaster) => { world: THREE.Vector3; model: THREE.Vector3 } | null;
+    /** Target marker on the maquette, at a world point from pick; null hides it */
+    setAimMarker: (worldPoint: THREE.Vector3 | null) => void;
+    /** Draw the map's cells apart (debug) or the floors as continuous surfaces. Rebuilds the maquette on change */
+    setGridVisible: (visible: boolean) => void;
     setVisible: (visible: boolean) => void;
     dispose: () => void;
 }
@@ -141,16 +176,22 @@ function pushQuad(
 /** Keeps only some cells of the floor's main walkable grid (e.g. one room's) */
 type CellFilter = (r: number, c: number) => boolean;
 
+/**
+ * Floor slabs, a box per walkable cell
+ * @param slabGapRatio gap between cells, as a fraction of a cell: shows the grid. At 0 the floor is one surface:
+ *                     the sides between two walkable cells (inside the slab, seen through its top) aren't drawn
+ */
 export function buildFloorSlabsGeometry(
     level: FloorLevel,
     sceneBounds: { sceneMinX: number; sceneMinZ: number },
     gridSize: number,
-    slabHeight = 0.05,
-    slabGapRatio = 0.04,
+    slabHeight = DEFAULT_MINIMAP_3D_CONFIG.slabHeight,
+    slabGapRatio = DEFAULT_MINIMAP_3D_CONFIG.slabGapRatio,
     cellFilter?: CellFilter
 ): THREE.BufferGeometry {
     const { sceneMinX, sceneMinZ } = sceneBounds;
     const half = (gridSize * (1 - slabGapRatio)) * 0.5;
+    const merged = slabGapRatio === 0;
     // Sub-levels have no room ids: a filtered build keeps the main grid only
     const subLayers = cellFilter ? [] : (level.subLevels?.map(s => ({ walkable: s.walkable, y: s.absoluteY })) ?? []);
     const layers = [{ walkable: level.walkable, y: level.floorY }, ...subLayers];
@@ -164,13 +205,19 @@ export function buildFloorSlabsGeometry(
                 if (cellFilter && !cellFilter(r, c)) continue;
                 const cx = sceneMinX + (c + 0.5) * gridSize;
                 const cz = sceneMinZ + (r + 0.5) * gridSize;
-                const x0 = cx - half, x1 = cx + half, z0 = cz - half, z1 = cz + half;
+                // merged: on the grid lines, computed the same way by both cells of a side so they share exact
+                // vertices (no pinholes between the quads)
+                const x0 = merged ? sceneMinX + c * gridSize : cx - half;
+                const x1 = merged ? sceneMinX + (c + 1) * gridSize : cx + half;
+                const z0 = merged ? sceneMinZ + r * gridSize : cz - half;
+                const z1 = merged ? sceneMinZ + (r + 1) * gridSize : cz + half;
+                const open = (nr: number, nc: number) => !merged || !walkable[nr]?.[nc];
 
                 pushQuad(pos, norm, idx, [x0, yTop, z0], [x1, yTop, z0], [x1, yTop, z1], [x0, yTop, z1], [0, 1, 0]);
-                pushQuad(pos, norm, idx, [x0, y, z0], [x1, y, z0], [x1, yTop, z0], [x0, yTop, z0], [0, 0, -1]);
-                pushQuad(pos, norm, idx, [x1, y, z0], [x1, y, z1], [x1, yTop, z1], [x1, yTop, z0], [1, 0, 0]);
-                pushQuad(pos, norm, idx, [x1, y, z1], [x0, y, z1], [x0, yTop, z1], [x1, yTop, z1], [0, 0, 1]);
-                pushQuad(pos, norm, idx, [x0, y, z1], [x0, y, z0], [x0, yTop, z0], [x0, yTop, z1], [-1, 0, 0]);
+                if (open(r - 1, c)) pushQuad(pos, norm, idx, [x0, y, z0], [x1, y, z0], [x1, yTop, z0], [x0, yTop, z0], [0, 0, -1]);
+                if (open(r, c + 1)) pushQuad(pos, norm, idx, [x1, y, z0], [x1, y, z1], [x1, yTop, z1], [x1, yTop, z0], [1, 0, 0]);
+                if (open(r + 1, c)) pushQuad(pos, norm, idx, [x1, y, z1], [x0, y, z1], [x0, yTop, z1], [x1, yTop, z1], [0, 0, 1]);
+                if (open(r, c - 1)) pushQuad(pos, norm, idx, [x0, y, z1], [x0, y, z0], [x0, yTop, z0], [x0, yTop, z1], [-1, 0, 0]);
             }
         }
     }
@@ -184,20 +231,32 @@ export function buildFloorSlabsGeometry(
     return geo;
 }
 
+// sideKey: the cell side on the grid lines, 'h r c' from vertex (r, c) to (r, c + 1), 'v r c' from (r, c) to (r + 1, c).
+// A wall between two walkable cells is in both cells' masks: same key, drawn once
 const WALL_DIRS = [
-    { bit: 1, dx0: -0.5, dz0: -0.5, dx1: 0.5, dz1: -0.5, n: [0, 0, -1] as [number, number, number] }, // N
-    { bit: 2, dx0: 0.5, dz0: -0.5, dx1: 0.5, dz1: 0.5, n: [1, 0, 0] as [number, number, number] },   // E
-    { bit: 4, dx0: 0.5, dz0: 0.5, dx1: -0.5, dz1: 0.5, n: [0, 0, 1] as [number, number, number] },   // S
-    { bit: 8, dx0: -0.5, dz0: 0.5, dx1: -0.5, dz1: -0.5, n: [-1, 0, 0] as [number, number, number] }, // W
+    { bit: WALL_N, dx0: -0.5, dz0: -0.5, dx1: 0.5, dz1: -0.5, n: [0, 0, -1] as [number, number, number], sideKey: (r: number, c: number) => `h ${r} ${c}` },
+    { bit: WALL_E, dx0: 0.5, dz0: -0.5, dx1: 0.5, dz1: 0.5, n: [1, 0, 0] as [number, number, number], sideKey: (r: number, c: number) => `v ${r} ${c + 1}` },
+    { bit: WALL_S, dx0: 0.5, dz0: 0.5, dx1: -0.5, dz1: 0.5, n: [0, 0, 1] as [number, number, number], sideKey: (r: number, c: number) => `h ${r + 1} ${c}` },
+    { bit: WALL_W, dx0: -0.5, dz0: 0.5, dx1: -0.5, dz1: -0.5, n: [-1, 0, 0] as [number, number, number], sideKey: (r: number, c: number) => `v ${r} ${c}` },
 ];
 
+// Wall top lines sit this far (model metres) above the wall quads: on the quads' top edge they z-fight with them
+const WALL_EDGE_LIFT = 0.02;
+
+/**
+ * Wall quads of a floor, one per wall side even when both cells beside it have the wall
+ * (two coplanar transparent quads z-fight: the walls flicker)
+ * @param drawnSides sides already drawn by another mesh, skipped; the sides drawn here are added to it.
+ *                   Lets two meshes (the room and its neighbours) share a wall without both drawing it
+ */
 export function buildFloorWallsGeometry(
     level: FloorLevel,
     sceneBounds: { sceneMinX: number; sceneMinZ: number },
     gridSize: number,
-    slabHeight = 0.05,
-    wallHeight = 2.2,
-    cellFilter?: CellFilter
+    slabHeight = DEFAULT_MINIMAP_3D_CONFIG.slabHeight,
+    wallHeight = DEFAULT_MINIMAP_3D_CONFIG.wallHeight,
+    cellFilter?: CellFilter,
+    drawnSides = new Set<string>(),
 ): THREE.BufferGeometry {
     if (!level.walls?.length) return new THREE.BufferGeometry();
     const { sceneMinX, sceneMinZ } = sceneBounds;
@@ -212,8 +271,11 @@ export function buildFloorWallsGeometry(
             const cx = sceneMinX + (c + 0.5) * gridSize;
             const cz = sceneMinZ + (r + 0.5) * gridSize;
 
-            for (const { bit, dx0, dz0, dx1, dz1, n } of WALL_DIRS) {
+            for (const { bit, dx0, dz0, dx1, dz1, n, sideKey } of WALL_DIRS) {
                 if (mask & bit) {
+                    const key = sideKey(r, c);
+                    if (drawnSides.has(key)) continue;
+                    drawnSides.add(key);
                     const x0 = cx + dx0 * gridSize, z0 = cz + dz0 * gridSize;
                     const x1 = cx + dx1 * gridSize, z1 = cz + dz1 * gridSize;
                     pushQuad(pos, norm, idx, [x0, yBot, z0], [x1, yBot, z1], [x1, yTop, z1], [x0, yTop, z0], n);
@@ -235,12 +297,13 @@ export function buildFloorWallEdgesGeometry(
     level: FloorLevel,
     sceneBounds: { sceneMinX: number; sceneMinZ: number },
     gridSize: number,
-    wallHeight = 2.2
+    wallHeight = DEFAULT_MINIMAP_3D_CONFIG.wallHeight
 ): THREE.BufferGeometry {
     if (!level.walls?.length) return new THREE.BufferGeometry();
     const { sceneMinX, sceneMinZ } = sceneBounds;
-    const yTop = level.floorY + wallHeight;
+    const yTop = level.floorY + wallHeight + WALL_EDGE_LIFT;
     const pos: number[] = [];
+    const drawnSides = new Set<string>();
 
     for (let r = 0; r < level.walls.length; r++) {
         for (let c = 0; c < (level.walls[0]?.length ?? 0); c++) {
@@ -249,8 +312,11 @@ export function buildFloorWallEdgesGeometry(
             const cx = sceneMinX + (c + 0.5) * gridSize;
             const cz = sceneMinZ + (r + 0.5) * gridSize;
 
-            for (const { bit, dx0, dz0, dx1, dz1 } of WALL_DIRS) {
+            for (const { bit, dx0, dz0, dx1, dz1, sideKey } of WALL_DIRS) {
                 if (mask & bit) {
+                    const key = sideKey(r, c);
+                    if (drawnSides.has(key)) continue;
+                    drawnSides.add(key);
                     pos.push(cx + dx0 * gridSize, yTop, cz + dz0 * gridSize, cx + dx1 * gridSize, yTop, cz + dz1 * gridSize);
                 }
             }
@@ -270,8 +336,8 @@ export function buildFloorWireframeGeometry(
     level: FloorLevel,
     sceneBounds: { sceneMinX: number; sceneMinZ: number },
     gridSize: number,
-    slabHeight = 0.05,
-    wallHeight = 2.2
+    slabHeight = DEFAULT_MINIMAP_3D_CONFIG.slabHeight,
+    wallHeight = DEFAULT_MINIMAP_3D_CONFIG.wallHeight
 ): THREE.BufferGeometry {
     const { sceneMinX, sceneMinZ } = sceneBounds;
     const rows = level.walkable.length, cols = level.walkable[0]?.length ?? 0;
@@ -552,6 +618,12 @@ function create3DPlayerMarker(config: Minimap3DConfig) {
     return { group, disposables };
 }
 
+/** The object and all its ancestors are visible */
+function isShown(object: THREE.Object3D): boolean {
+    for (let o: THREE.Object3D | null = object; o; o = o.parent) if (!o.visible) return false;
+    return true;
+}
+
 export function createVRMinimap3D(
     parent: THREE.Object3D,
     map: SceneMap,
@@ -563,11 +635,29 @@ export function createVRMinimap3D(
     root.position.copy(config.wristOffset);
     root.rotation.copy(config.wristRotation);
     parent.add(root);
+    let mount: MinimapMount = 'head';
+    let handZoom = 0;
 
     const buildingContainer = new THREE.Group();
     const pedestalGroup = new THREE.Group();
     let playerMarker: THREE.Group = new THREE.Group();
     root.add(pedestalGroup, buildingContainer);
+
+    // Where the right controller points on the maquette (minimap navigation). In root space: its size doesn't
+    // depend on the building's scale. Drawn over the maquette
+    const AIM_MARKER_RADIUS = 0.005; // m, before zoom
+    const aimMarker = new THREE.Group();
+    aimMarker.name = 'minimap-aim-marker';
+    const aimRingMat = new THREE.MeshBasicMaterial({ color: 0xffee44, transparent: true, depthTest: false, side: THREE.DoubleSide });
+    const aimRing = new THREE.Mesh(new THREE.RingGeometry(AIM_MARKER_RADIUS * 0.6, AIM_MARKER_RADIUS, 24), aimRingMat);
+    aimRing.rotation.x = -Math.PI / 2;
+    const aimDot = new THREE.Mesh(new THREE.CircleGeometry(AIM_MARKER_RADIUS * 0.25, 12), aimRingMat);
+    aimDot.rotation.x = -Math.PI / 2;
+    aimRing.renderOrder = aimDot.renderOrder = 20;
+    aimMarker.add(aimRing, aimDot);
+    aimMarker.visible = false;
+    root.add(aimMarker);
+    const pickHits: THREE.Intersection[] = [];
 
     const slabMat = new THREE.MeshBasicMaterial({ color: config.activeColor, transparent: true, opacity: config.activeOpacity, side: THREE.DoubleSide });
     const previewSlabMat = new THREE.MeshBasicMaterial({ color: 0xffb800, transparent: true, opacity: 0.92, side: THREE.DoubleSide });
@@ -600,6 +690,10 @@ export function createVRMinimap3D(
     let currentRoomId = NO_ROOM;
     let highlightedKey = '';
 
+    function slabGap(): number {
+        return config.showGrid ? config.slabGapRatio : 0;
+    }
+
     function isRoomMode(): boolean {
         return config.displayMode !== 'solid' && !currentIsPreview;
     }
@@ -631,15 +725,16 @@ export function createVRMinimap3D(
         const { sceneBounds, gridSize } = currentMap;
         const roomId = currentRoomId;
         const inRoom = (r: number, c: number) => level.roomIds[r]?.[c] === roomId;
-        addRoomHighlight(buildFloorSlabsGeometry(level, sceneBounds, gridSize, config.slabHeight, config.slabGapRatio, inRoom), roomSlabMat, 5);
-        addRoomHighlight(buildFloorWallsGeometry(level, sceneBounds, gridSize, config.slabHeight, config.wallHeight, inRoom), roomWallMat, 6);
+        addRoomHighlight(buildFloorSlabsGeometry(level, sceneBounds, gridSize, config.slabHeight, slabGap(), inRoom), roomSlabMat, 5);
+        const roomWallSides = new Set<string>(); // a wall between the room and a neighbour is the room's
+        addRoomHighlight(buildFloorWallsGeometry(level, sceneBounds, gridSize, config.slabHeight, config.wallHeight, inRoom, roomWallSides), roomWallMat, 6);
 
         if (config.displayMode === 'roomAndNeighbours') {
             const neighbours = findRoomNeighbours(level, roomId);
             if (neighbours.size > 0) {
                 const inNeighbour = (r: number, c: number) => neighbours.has(level.roomIds[r]?.[c] ?? NO_ROOM);
-                addRoomHighlight(buildFloorSlabsGeometry(level, sceneBounds, gridSize, config.slabHeight, config.slabGapRatio, inNeighbour), neighbourSlabMat, 4);
-                addRoomHighlight(buildFloorWallsGeometry(level, sceneBounds, gridSize, config.slabHeight, config.wallHeight, inNeighbour), neighbourWallMat, 5);
+                addRoomHighlight(buildFloorSlabsGeometry(level, sceneBounds, gridSize, config.slabHeight, slabGap(), inNeighbour), neighbourSlabMat, 4);
+                addRoomHighlight(buildFloorWallsGeometry(level, sceneBounds, gridSize, config.slabHeight, config.wallHeight, inNeighbour, roomWallSides), neighbourWallMat, 5);
             }
         }
         floor.group.add(roomHighlight);
@@ -714,7 +809,7 @@ export function createVRMinimap3D(
 
         sceneMap.levels.forEach((level) => {
             const floorGroup = new THREE.Group();
-            const slabGeo = buildFloorSlabsGeometry(level, sceneMap.sceneBounds, sceneMap.gridSize, config.slabHeight, config.slabGapRatio);
+            const slabGeo = buildFloorSlabsGeometry(level, sceneMap.sceneBounds, sceneMap.gridSize, config.slabHeight, slabGap());
             const slabMesh = new THREE.Mesh(slabGeo, slabMat);
             slabMesh.renderOrder = 5;
             floorGroup.add(slabMesh);
@@ -846,7 +941,7 @@ export function createVRMinimap3D(
 
         setWristOffset: (x: number, y: number, z: number) => {
             config.wristOffset.set(x, y, z);
-            root.position.copy(config.wristOffset);
+            if (mount === 'head') root.position.copy(config.wristOffset);
         },
 
         setWristTilt: (pitchDegrees: number, yawDegrees?: number) => {
@@ -854,7 +949,7 @@ export function createVRMinimap3D(
             const yawRad = yawDegrees !== undefined ? THREE.MathUtils.degToRad(yawDegrees) : config.wristRotation.y;
             config.wristRotation.set(pitchRad, yawRad, 0);
             config.wristTiltAngle = pitchRad;
-            root.rotation.copy(config.wristRotation);
+            if (mount === 'head') root.rotation.copy(config.wristRotation);
         },
 
         setTargetSize: (sizeMeters: number) => {
@@ -869,9 +964,50 @@ export function createVRMinimap3D(
             instance.scaleFactor = scaleFactor;
         },
 
-        attachTo: (newParent: THREE.Object3D) => {
+        attachTo: (newParent: THREE.Object3D, newMount: MinimapMount = 'head') => {
             if (root.parent) root.parent.remove(root);
             newParent.add(root);
+            mount = newMount;
+            root.position.copy(mount === 'hand' ? config.handOffset : config.wristOffset);
+            root.rotation.copy(mount === 'hand' ? config.handRotation : config.wristRotation);
+            root.scale.setScalar(1);
+            handZoom = 0;
+        },
+
+        pick: (raycaster: THREE.Raycaster) => {
+            const floor = floors[currentHighlightIdx];
+            if (!floor || !isShown(root)) return null;
+            floor.group.updateWorldMatrix(true, true);
+            pickHits.length = 0;
+            // the slabs of the whole floor, even hidden in the room display modes (raycasting ignores visibility)
+            floor.slabsMesh.raycast(raycaster, pickHits);
+            pickHits.sort((a, b) => a.distance - b.distance);
+            const hit = pickHits.find(h => (h.face?.normal.y ?? 0) > 0.5); // a slab's top, not its side
+            if (!hit) return null;
+            const model = floor.slabsMesh.worldToLocal(hit.point.clone());
+            model.y -= config.slabHeight;
+            return { world: hit.point.clone(), model };
+        },
+
+        setAimMarker: (worldPoint: THREE.Vector3 | null) => {
+            aimMarker.visible = !!worldPoint;
+            if (!worldPoint) return;
+            root.updateWorldMatrix(true, false);
+            aimMarker.position.copy(root.worldToLocal(worldPoint.clone()));
+            aimMarker.position.y += 0.001; // just over the slab
+        },
+
+        setGridVisible: (visible: boolean) => {
+            if (config.showGrid === visible) return;
+            config.showGrid = visible;
+            buildModel(currentMap);
+        },
+
+        setHandZoom: (amount: number) => {
+            if (mount !== 'hand' || amount === handZoom) return;
+            handZoom = amount;
+            root.position.lerpVectors(config.handOffset, config.handZoomOffset, amount);
+            root.scale.setScalar(THREE.MathUtils.lerp(1, config.handZoomScale, amount));
         },
 
         setVisible: (visible: boolean) => {
@@ -882,6 +1018,9 @@ export function createVRMinimap3D(
             clearRoomHighlight();
             for (const item of dynamicDisposables) item.dispose();
             for (const mat of sharedMaterials) mat.dispose();
+            aimRing.geometry.dispose();
+            aimDot.geometry.dispose();
+            aimRingMat.dispose();
             if (root.parent) root.parent.remove(root);
         },
     };
