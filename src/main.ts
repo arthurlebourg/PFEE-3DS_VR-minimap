@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { loadGLB } from './glbLoader.js';
+import { loadGLB, MODEL_UNITS } from './glbLoader.js';
+import { detectModelScale } from './unitDetection.js';
 import { createPlayer, updateMovement, placePlayerOnFloor, snapTurn, getFeetY, calibrateEyeHeight, VIRTUAL_EYE_HEIGHT } from './player.js';
 import {
     saveSceneMapAsFile, loadSceneMapFromFile,
     type SceneMap, type MinimapConfig, type FloorLevel,
 } from './minimap.js';
 import { createFloorManager, updateFloorManager, getActiveFloorIdx, syncFloorWithHeight } from './floorManager.js';
+import { SPAWN_ABOVE_FLOOR } from './minimapUtils.js';
 import { createVRMinimap3D, MINIMAP_DISPLAY_MODES, type MinimapDisplayMode, type VRMinimap3D } from './minimap3D.ts';
 import { initXrMove } from './xrMove.ts';
 import { createDebugFloorOverlay, type DebugFloorOverlay } from './debugMinimap.ts';
@@ -54,10 +56,10 @@ scene.add(dirLight);
 
 const defaultConfig: MinimapConfig = {
     gridSize: 0.1,
-    minWalkableArea: 1.0,
+    minWalkableArea: 3.0, // m², a floor smaller than this is noise (tank top, roof bump)
     normalThreshold: 0.7,
     voxYThr: 0.15,
-    minFloorGap: 0.4,
+    minFloorGap: 1.5, // m, surfaces closer than this above a floor (furniture, landings, raised parts) are part of it: no one stands under 1.5 m
     histoHeightSize: 0.15,
     minPeakArea: 2,
     floorOpeningRadius: 5, // cells, opening by reconstruction: areas with nothing wider than this disk are noise and removed (0 = off)
@@ -67,9 +69,9 @@ const defaultConfig: MinimapConfig = {
     // Ground variation connectors
     minStairArea: 0.15, // m², filters out single-cell raycast noise
     maxStairArea: 30, // m², > treat as sub-level, not staircase. Also holds the flat floor around the seed (see maxLandingRun)
-    maxSlopeDeg: 60, // °, steepest slope a stair flood climbs: max Y rise per cell = gridSize * tan(maxSlopeDeg)
+    maxSlopeDeg: 60, // °, steepest slope a stair flood climbs: max Y rise per cell = gridSize * tan(maxSlopeDeg), or a 0.25 m riser
     stairFlatTolerance: 0.03, // m, |deltaY| under this still counts as a flat step (keep it well under the max rise per cell)
-    maxLandingRun: 1.2, // m, max consecutive flat run before considering that's a dead end
+    maxLandingRun: 2.0, // m, max consecutive flat run before considering that's a dead end: across the landing of a U-shaped staircase
     // Room segmentation
     doorWidth: 1.0, // openings narrower than this (m) split two rooms
     minRoomArea: 1.5, // rooms smaller than this (m²) are merged into a neighbour
@@ -83,6 +85,35 @@ const defaultConfig: MinimapConfig = {
 const MB = 1024 * 1024;
 const startScreen = createStartScreen();
 
+/**
+ * Scale of the model's raw coordinates: a loaded map keeps the one it was built at, otherwise the unit picked
+ * on the start screen, or the auto-scale corrected from the model's storey height
+ * @param model loaded model, at its auto-scale
+ */
+async function chooseModelScale(selection: StartSelection, model: THREE.Group, autoScale: number, map: SceneMap | null): Promise<number> {
+    if (map) return map.modelScale ?? autoScale;
+
+    const forced = MODEL_UNITS.find(u => u.unit === selection.unit);
+    if (forced) {
+        console.log(`Model unit: ${forced.unit} (start screen), scale = ${forced.scale}`);
+        return forced.scale;
+    }
+
+    try {
+        const label = 'Détection de l\'unité du modèle…';
+        startScreen.setProgress(null, label);
+        const detection = await detectModelScale(model, autoScale, defaultConfig.normalThreshold, p => startScreen.setProgress(p, label));
+        console.log(
+            `Model unit: ${detection.unit ?? 'power of 10'}, scale = ${detection.scale} (auto-scale ${autoScale}, `
+            + `${detection.levels} floor levels, storey ${detection.storeyHeight?.toFixed(2) ?? '-'} m, ${detection.rays} rays)`,
+        );
+        return detection.scale;
+    } catch (e) {
+        console.warn('Model unit detection failed, keeping the auto-scale:', e);
+        return autoScale;
+    }
+}
+
 async function loadSelection(): Promise<{
     selection: StartSelection;
     model: THREE.Group;
@@ -93,7 +124,7 @@ async function loadSelection(): Promise<{
         const selection = await startScreen.waitForSelection();
         try {
             startScreen.setProgress(0, 'Téléchargement du modèle…');
-            const { model, sha1 } = await loadGLB(`/models/${encodeURIComponent(selection.modelFile)}`, (loaded, total) => {
+            const { model, sha1, autoScale } = await loadGLB(`/models/${encodeURIComponent(selection.modelFile)}`, (loaded, total) => {
                 if (total === 0) startScreen.setProgress(null, `Téléchargement du modèle… ${(loaded / MB).toFixed(0)} Mo`);
                 else if (loaded < total) startScreen.setProgress(loaded / total, `Téléchargement du modèle… ${(loaded / MB).toFixed(0)} / ${(total / MB).toFixed(0)} Mo`);
                 else startScreen.setProgress(null, 'Préparation du modèle…');
@@ -105,6 +136,8 @@ async function loadSelection(): Promise<{
                 map = await loadSceneMapFromFile(`/maps/${encodeURIComponent(selection.mapFile)}`, sha1);
                 if (!map) console.warn(`SceneMap: ${selection.mapFile} couldn't be loaded, building the map instead`);
             }
+            model.scale.setScalar(await chooseModelScale(selection, model, autoScale, map));
+            model.updateMatrixWorld(true);
             return { selection, model, modelSha1: sha1, map };
         } catch (e) {
             startScreen.showError(`Échec du chargement de ${selection.modelFile} : ${e instanceof Error ? e.message : e}`);
@@ -263,6 +296,7 @@ async function rebuildMinimap(): Promise<void> {
         );
         built.map.modelSha1 = modelSha1;
         built.map.histogram = built.histogram;
+        built.map.modelScale = model.scale.x;
         applyMap(built.map, built.histogram);
         feedback.notify('right', 'done', 'Carte prête');
     } catch (e) {
@@ -500,7 +534,7 @@ function trySpawn(): void {
 
     const level = currentLevel();
     if (level) {
-        placePlayerOnFloor(player, camera, level.spawnPoint.x, level.floorY, level.spawnPoint.z);
+        placePlayerOnFloor(player, camera, level.spawnPoint.x, level.spawnPoint.y - SPAWN_ABOVE_FLOOR, level.spawnPoint.z);
         spawnIsProvisional = false;
     } else {
         const center = modelBounds.getCenter(new THREE.Vector3());
