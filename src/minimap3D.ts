@@ -105,6 +105,11 @@ const STAIR_SIDE_SHADE = 0.6;
 // Shade of the deepest tile of a flight going down, relative to its top: it reads as sinking away
 const STAIR_DEEP_SHADE = 0.45;
 
+// Exploded view (pointing at the maquette): every floor shown, spread this far apart (maquette metres, before zoom),
+// the whole stack no taller than EXPLODE_HEIGHT_MAX
+const EXPLODE_STEP_MAX = 0.035;
+const EXPLODE_HEIGHT_MAX = 0.15;
+
 export type UpperFloorsMode = 'dim' | 'hide';
 
 export type MinimapMount = 'head' | 'hand';
@@ -150,10 +155,19 @@ export interface VRMinimap3D {
      */
     setHandZoom: (amount: number) => void;
     /**
-     * Point of the shown floor under a ray (pointing at the maquette), null if the ray misses it or the maquette is hidden
-     * @return world: the hit on the maquette; model: the matching point of the model, its y on the floor (or sub-level)
+     * Exploded view: the floors spread apart vertically, all of them shown, so any floor can be pointed at
+     * @param amount in [0, 1] (0 = only the highlighted floor, as usual), animate it for a smooth opening
      */
-    pick: (raycaster: THREE.Raycaster) => { world: THREE.Vector3; model: THREE.Vector3 } | null;
+    setExplode: (amount: number) => void;
+    /** Floor the player is on: in the exploded view it stays drawn in full and carries the player marker */
+    setPlayerFloor: (floorIndex: number) => void;
+    /**
+     * Point of a floor under a ray (pointing at the maquette), null if the ray misses it or the maquette is hidden.
+     * The shown floor, or in the exploded view the nearest floor hit (only onlyFloor when given)
+     * @return world: the hit on the maquette; model: the matching point of the model, its y on the floor (or sub-level);
+     * floorIdx: the floor hit
+     */
+    pick: (raycaster: THREE.Raycaster, onlyFloor?: number) => { world: THREE.Vector3; model: THREE.Vector3; floorIdx: number } | null;
     /** Target marker on the maquette, at a world point from pick; null hides it */
     setAimMarker: (worldPoint: THREE.Vector3 | null) => void;
     /** Draw the map's cells apart (debug) or the floors as continuous surfaces. Rebuilds the maquette on change */
@@ -664,6 +678,8 @@ export function createVRMinimap3D(
     const wallMat = new THREE.MeshBasicMaterial({ color: config.wallColor, transparent: true, opacity: config.wallOpacity, side: THREE.DoubleSide });
     const edgeMat = new THREE.LineBasicMaterial({ color: 0x99ffff, transparent: true, opacity: 0.95 });
     const previewEdgeMat = new THREE.LineBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.95 });
+    // Exploded view: the floors neither pointed at nor the player's
+    const otherSlabMat = new THREE.MeshBasicMaterial({ color: config.activeColor, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false });
     const wireMat = new THREE.LineBasicMaterial({ color: config.wireColor, transparent: true, opacity: config.wireOpacity, depthWrite: false });
     const roomSlabMat = new THREE.MeshBasicMaterial({ color: config.activeColor, transparent: true, opacity: 0.9, side: THREE.DoubleSide });
     const roomWallMat = new THREE.MeshBasicMaterial({ color: config.wallColor, transparent: true, opacity: 0.8, side: THREE.DoubleSide });
@@ -674,7 +690,7 @@ export function createVRMinimap3D(
     // White: a stair-colored arrow over a flight going down, seen from above, is lost in it
     const stairArrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const sharedMaterials = [
-        slabMat, previewSlabMat, wallMat, edgeMat, previewEdgeMat, wireMat, roomSlabMat, roomWallMat, neighbourSlabMat, neighbourWallMat,
+        slabMat, previewSlabMat, otherSlabMat, wallMat, edgeMat, previewEdgeMat, wireMat, roomSlabMat, roomWallMat, neighbourSlabMat, neighbourWallMat,
         stairMat, stairArrowMat,
     ];
 
@@ -683,6 +699,9 @@ export function createVRMinimap3D(
     let scaleFactor = 1, currentHighlightIdx = 0, currentIsPreview = false;
     let centerX = 0, centerZ = 0, minY = 0, pedestalRadius = 0.08;
     let currentMap: SceneMap = map;
+    let explode = 0, playerFloorIdx = 0;
+    // Exploded view: each floor's place in the stack, lowest first (floor indices may not follow the heights)
+    let floorRanks: number[] = [];
 
     // Room display modes: the player's room (and its neighbours) drawn solid over the wireframe, rebuilt on room change
     const roomHighlight = new THREE.Group();
@@ -695,7 +714,14 @@ export function createVRMinimap3D(
     }
 
     function isRoomMode(): boolean {
-        return config.displayMode !== 'solid' && !currentIsPreview;
+        return config.displayMode !== 'solid' && !currentIsPreview && explode === 0;
+    }
+
+    /** Exploded view: how high a floor is raised, maquette metres (root space) */
+    function floorLift(idx: number): number {
+        const n = floors.length;
+        if (n < 2 || explode === 0) return 0;
+        return explode * (floorRanks[idx] ?? idx) * Math.min(EXPLODE_STEP_MAX, EXPLODE_HEIGHT_MAX / (n - 1));
     }
 
     function clearRoomHighlight() {
@@ -845,6 +871,10 @@ export function createVRMinimap3D(
             floors.push({ id: level.id, floorY: level.floorY, ceilingY: level.ceilingY, group: floorGroup, slabsMesh: slabMesh, wallsMesh: wallMesh, wallEdgesMesh, wireMesh });
         });
 
+        const byHeight = floors.map((_, idx) => idx).sort((a, b) => floors[a].floorY - floors[b].floorY);
+        floorRanks = [];
+        byHeight.forEach((idx, rank) => { floorRanks[idx] = rank; });
+
         const { group: markerGroup, disposables: markerDisposables } = create3DPlayerMarker(config);
         playerMarker = markerGroup;
         root.add(playerMarker);
@@ -856,23 +886,51 @@ export function createVRMinimap3D(
     function applyFloorStyling() {
         // A previewed floor is not the player's: no room to highlight, drawn solid
         const roomMode = isRoomMode();
+        const exploded = explode > 0;
         floors.forEach((f, idx) => {
             const isActive = idx === currentHighlightIdx;
+            if (exploded) {
+                // Every floor: the pointed one and the player's in full, the others faint outlines
+                const isTarget = isActive && currentIsPreview;
+                const detailed = isActive || idx === playerFloorIdx;
+                f.group.visible = true;
+                f.slabsMesh.material = isTarget ? previewSlabMat : detailed ? slabMat : otherSlabMat;
+                f.slabsMesh.visible = true;
+                f.wallsMesh.visible = detailed;
+                if (f.wallEdgesMesh) {
+                    f.wallEdgesMesh.material = isTarget ? previewEdgeMat : edgeMat;
+                    f.wallEdgesMesh.visible = detailed;
+                }
+                if (f.wireMesh) f.wireMesh.visible = !detailed;
+                return;
+            }
             if (isActive) {
                 f.group.visible = true;
                 f.slabsMesh.material = currentIsPreview ? previewSlabMat : slabMat;
                 if (f.wallEdgesMesh) f.wallEdgesMesh.material = currentIsPreview ? previewEdgeMat : edgeMat;
-                f.group.position.y = -(f.floorY - minY) + (currentIsPreview ? 0.008 / scaleFactor : 0);
             } else {
                 f.group.visible = false;
-                f.group.position.y = 0;
             }
             f.slabsMesh.visible = !roomMode;
             f.wallsMesh.visible = !roomMode;
             if (f.wallEdgesMesh) f.wallEdgesMesh.visible = !roomMode;
             if (f.wireMesh) f.wireMesh.visible = roomMode;
         });
+        applyFloorPositions();
         updateRoomHighlight();
+    }
+
+    /**
+     * Height of each floor in the maquette: the shown floor on the pedestal (a previewed one a bit above),
+     * or in the exploded view every floor at its place in the stack
+     */
+    function applyFloorPositions() {
+        floors.forEach((f, idx) => {
+            const base = -(f.floorY - minY);
+            if (explode > 0) f.group.position.y = base + floorLift(idx) / scaleFactor;
+            else if (idx === currentHighlightIdx) f.group.position.y = base + (currentIsPreview ? 0.008 / scaleFactor : 0);
+            else f.group.position.y = 0;
+        });
     }
 
     buildModel(map);
@@ -892,7 +950,7 @@ export function createVRMinimap3D(
             if (!playerMarker) return;
             const localX = (playerPos.x - centerX) * scaleFactor;
             const localZ = (playerPos.z - centerZ) * scaleFactor;
-            const localY = (currentIsPreview ? 0.008 : 0) + 0.003;
+            const localY = (explode > 0 ? floorLift(playerFloorIdx) : currentIsPreview ? 0.008 : 0) + 0.003;
 
             const dist = Math.hypot(localX, localZ);
             const maxR = pedestalRadius * 0.93;
@@ -974,19 +1032,39 @@ export function createVRMinimap3D(
             handZoom = 0;
         },
 
-        pick: (raycaster: THREE.Raycaster) => {
-            const floor = floors[currentHighlightIdx];
-            if (!floor || !isShown(root)) return null;
-            floor.group.updateWorldMatrix(true, true);
+        setExplode: (amount: number) => {
+            const next = THREE.MathUtils.clamp(amount, 0, 1);
+            if (next === explode) return;
+            const styleChanges = (next > 0) !== (explode > 0);
+            explode = next;
+            if (styleChanges) applyFloorStyling();
+            else applyFloorPositions();
+        },
+
+        setPlayerFloor: (floorIndex: number) => {
+            if (floorIndex === playerFloorIdx) return;
+            playerFloorIdx = floorIndex;
+            if (explode > 0) applyFloorStyling();
+        },
+
+        pick: (raycaster: THREE.Raycaster, onlyFloor?: number) => {
+            if (!isShown(root)) return null;
+            const candidates = explode === 0 ? [currentHighlightIdx]
+                : onlyFloor !== undefined ? [onlyFloor]
+                    : floors.map((_, idx) => idx);
+            buildingContainer.updateWorldMatrix(true, true);
             pickHits.length = 0;
             // the slabs of the whole floor, even hidden in the room display modes (raycasting ignores visibility)
-            floor.slabsMesh.raycast(raycaster, pickHits);
+            for (const idx of candidates) floors[idx]?.slabsMesh.raycast(raycaster, pickHits);
             pickHits.sort((a, b) => a.distance - b.distance);
             const hit = pickHits.find(h => (h.face?.normal.y ?? 0) > 0.5); // a slab's top, not its side
             if (!hit) return null;
+            const floorIdx = floors.findIndex(f => f.slabsMesh === hit.object);
+            const floor = floors[floorIdx];
+            if (!floor) return null;
             const model = floor.slabsMesh.worldToLocal(hit.point.clone());
             model.y -= config.slabHeight;
-            return { world: hit.point.clone(), model };
+            return { world: hit.point.clone(), model, floorIdx };
         },
 
         setAimMarker: (worldPoint: THREE.Vector3 | null) => {
