@@ -6,7 +6,7 @@ A WebXR application that automatically builds a navigable minimap from any 3D bu
 
 Large 3D environments such as multi-storey buildings, industrial plants or scaffoldings are hard to explore in VR: you quickly lose track of where you are, which floor you are on and how rooms connect.
 
-This project, developed as an engineering school end-of-studies project (PFEE), loads a `.glb` model of a building and analyses its geometry to generate a minimap without any manual annotation:
+This project loads a `.glb` model of a building and analyses its geometry to generate a minimap without any manual annotation:
 
 - **Unit and scale detection**: guesses the model's unit (metres, centimetres, inches, feet...) from typical storey heights.
 - **Floor detection**: finds the walkable levels of the building with a walkable grid computed by raycasting (accelerated with `three-mesh-bvh`).
@@ -30,7 +30,7 @@ npm install
 ```
 
 ### 3. Add models
-Put your `.glb` models in the `models/` folder (they are git-ignored, don't commit them). See [models/README.md](models/README.md) for example models.
+Put your `.glb` models in the `models/` folder (they are git-ignored, don't commit them). See [Some examples models](#some-examples-models-to-use-dont-commit-them-to-the-git) below.
 
 Saved maps (`<model>_sceneMap.json`, downloaded with the **💾 Save map** button) go in the `maps/` folder: the start screen offers them for the matching model, so you don't have to recompute the map each time.
 
@@ -131,6 +131,14 @@ In the edit mode, the right controller drives the panel:
 | Trigger (hold) + thumbstick | Adjust the value (floors tab: move the floor) |
 | `B` | Compute / rebuild / stop the map (floors tab: confirm the move) |
 | `A` | Leave the edit mode |
+
+# Some examples models to use (don't commit them to the git)
+
+[apartment 2 4F～7Ｆ in japan](https://sketchfab.com/3d-models/apartment-2-4f7f-in-japan-2f22bce6d02e4012a784780376dc28be)
+
+[Catari scaffolding model designed with PON CAD](https://sketchfab.com/3d-models/catari-scaffolding-model-designed-with-pon-cad-464ffb914dfd4421a8b58ac2181bf034)
+
+[Plant-3](https://sketchfab.com/3d-models/plant-3-11fa1d82f2394c3aaa2a12329ef8dd2b)
 
 # Contribute
 
