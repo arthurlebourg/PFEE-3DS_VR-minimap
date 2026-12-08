@@ -1,6 +1,6 @@
-# VR Minimap
+# VR Minimap Project Setup (WebXR + HTTPS)
 
-A WebXR application that automatically builds a navigable minimap from any 3D building model, so you never get lost while exploring it in a VR headset.
+This project is a Three.js template using TypeScript and Vite, configured for WebXR development.
 
 ## Context
 
