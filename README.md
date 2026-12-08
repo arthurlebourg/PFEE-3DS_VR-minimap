@@ -43,7 +43,7 @@ The output will look like this:
 VITE v8.x.x  ready in 400 ms
 
   ➜  Local:   https://localhost:5173/
-  ➜  Network: https://192.168.1.XX:5173/
+  ➜  Network: [https://192.168.1.](https://192.168.1.)XX:5173/
 ```
 
 Other scripts:
