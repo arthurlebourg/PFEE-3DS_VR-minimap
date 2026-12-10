@@ -39,8 +39,8 @@ function leftHints(): ControlHints {
 function rightHints({ editActive, panel, rebuildAction, hasMap }: ControlContext): ControlHints {
     if (!editActive) {
         return {
-            thumbstick: '↔ tourner · en visant la minimap ↕ : étage affiché',
-            trigger: 'Viser la minimap : y aller · maintenir + stick ↕ : étage',
+            thumbstick: '↔ tourner · en visant la minimap ↕ : étage visé (±1 par cran)',
+            trigger: 'Viser un étage de la minimap : y aller · maintenir + stick ↕ : ±n étages',
             squeeze: 'Grille de debug',
             a: 'Mode édition',
             b: 'Menu : aide des contrôles, tutoriel, changer de carte',

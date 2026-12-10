@@ -433,8 +433,7 @@ for (let i = 0; i < 2; i++) {
     });
 }
 
-// Right controller pointing at the minimap: browse its floors, go to the pointed spot
-// The right controller's ray: on the minimap (browse its floors, go to the pointed spot) or, in edit mode, on the
+// The right controller's ray: on the minimap (it opens up: aim at any floor, go to the pointed spot) or, in edit mode, on the
 // edit panel (a mouse: select, click, drag the values)
 const controllerRay = createControllerRay(pointingControllers);
 const minimapPointer = createMinimapPointer(controllerRay, player, camera, feedback.notify);
@@ -684,6 +683,17 @@ function updateMinimapZoom(deltaTime: number): void {
     vrMinimap3D?.setHandZoom(minimapZoom);
 }
 
+// Pointing at the minimap opens it up (exploded view: every floor shown, spread apart), closed again after
+const MINIMAP_EXPLODE_SPEED = 8; // per second, ~0.3 s to open or close
+let minimapExplode = 0;
+
+function updateMinimapExplode(deltaTime: number): void {
+    const target = minimapPointer.wantsExplode ? 1 : 0;
+    minimapExplode += (target - minimapExplode) * Math.min(1, deltaTime * MINIMAP_EXPLODE_SPEED);
+    if (Math.abs(target - minimapExplode) < 0.001) minimapExplode = target;
+    vrMinimap3D?.setExplode(minimapExplode);
+}
+
 // left Y / X buttons move the player up / down in absolute terms, not between floors (edit mode included)
 const DEBUG_VERTICAL_SPEED = 0.03;
 function getDebugVertical(): number {
@@ -774,6 +784,8 @@ renderer.setAnimationLoop(() => {
         camera.getWorldDirection(playerDir);
         camera.getWorldPosition(headPos); // headset, not the player origin: they differ by the user's position in the play area
         const pointedFloor = minimapPointer.shownFloorIdx;
+        vrMinimap3D.setPlayerFloor(floorState.curFloorIdx);
+        updateMinimapExplode(timer.getDelta());
         if (editMode.active && editMode.panel === 'floors') {
             vrMinimap3D.setFloorHighlight(editMode.floors.selectedFloorIdx, false);
         } else if (pointedFloor !== null) {

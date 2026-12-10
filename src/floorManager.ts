@@ -8,19 +8,24 @@ import { SPAWN_ABOVE_FLOOR } from './minimapUtils.js';
 // trigger value in [0,1]
 const TRIGGER_THRESHOLD = 0.5;
 const JOYSTICK_THRESHOLD = 0.7;
+const JOYSTICK_REARM = 0.3; // the stick has to come back near the centre before the next floor
 const COOLDOWN_MS = 600;
 
 /**
  * @typedef FloorManagerState
  * @prop curFloorIdx current floor id
- * @prop prevFloorIdx previous floor id
+ * @prop prevFloorIdx previewed floor id (curFloorIdx + offset while the trigger is held)
  * @prop triggerHeld to indicate trigger holding
+ * @prop offset floors to go up (> 0) or down (< 0) on release: one per stick flick (up, centre, up = +2)
+ * @prop dir sign of the last flick, for the up / down arrows
  */
 export interface FloorManagerState {
     curFloorIdx: number;
     prevFloorIdx: number;
     triggerHeld: boolean;
+    offset: number;
     dir: -1 | 0 | 1;
+    stickArmed: boolean;
     isCoolingDown: boolean;
 }
 
@@ -29,7 +34,9 @@ export function createFloorManager(initialIdx = 0): FloorManagerState {
         curFloorIdx: initialIdx,
         prevFloorIdx: initialIdx,
         triggerHeld: false,
+        offset: 0,
         dir: 0,
+        stickArmed: true,
         isCoolingDown: false,
     };
 }
@@ -72,7 +79,8 @@ export function getActiveFloorIdx(state: FloorManagerState): number {
 }
 
 /**
- * Right trigger held + stick up / down previews the floor above / below on the minimap, releasing the trigger goes there
+ * Right trigger held + stick flicks up / down preview the floor n above / below on the minimap (one floor per flick,
+ * the stick back to the centre between two), releasing the trigger goes there
  * @param notify feedback in the right hand: the previewed floor changing, arriving on a floor, no floor that way
  */
 export function updateFloorManager(
@@ -100,24 +108,33 @@ export function updateFloorManager(
     const wasHeld = state.triggerHeld;
     state.triggerHeld = triggerVal > TRIGGER_THRESHOLD;
 
-    // TODO: navigate through multiple floors
     if (state.triggerHeld) {
-        if (joystickY < -JOYSTICK_THRESHOLD)
-            state.dir = 1;
-        else if (joystickY > JOYSTICK_THRESHOLD)
-            state.dir = -1;
-        else
+        if (!wasHeld) {
+            state.offset = 0;
             state.dir = 0;
-
-        const target = state.curFloorIdx + state.dir;
-        const previewed = Math.max(0, Math.min(map.levels.length - 1, target));
-        if (previewed !== state.prevFloorIdx) notify('right', 'tick');
-        state.prevFloorIdx = previewed;
+            // a stick already pushed when the trigger goes down counts as a flick
+            state.stickArmed = true;
+        }
+        if (state.stickArmed && Math.abs(joystickY) > JOYSTICK_THRESHOLD) {
+            state.stickArmed = false;
+            const step = joystickY < 0 ? 1 : -1; // stick up = negative axis value
+            const target = state.curFloorIdx + state.offset + step;
+            if (target < 0 || target >= map.levels.length) {
+                notify('right', 'refused', step > 0 ? 'Pas d\'étage au-dessus' : 'Pas d\'étage en dessous');
+            } else {
+                state.offset += step;
+                state.dir = step;
+                notify('right', 'tick', formatFloorOffset(map, target, state.offset));
+            }
+        } else if (Math.abs(joystickY) < JOYSTICK_REARM) {
+            state.stickArmed = true;
+        }
+        state.prevFloorIdx = state.curFloorIdx + state.offset;
 
     } else if (wasHeld) {
-        const target = state.curFloorIdx + state.dir;
+        const target = state.curFloorIdx + state.offset;
 
-        if (state.dir !== 0 && target >= 0 && target < map.levels.length) {
+        if (state.offset !== 0 && target >= 0 && target < map.levels.length) {
             state.curFloorIdx = target;
             const level = map.levels[target];
             placePlayerOnFloor(player, camera, level.spawnPoint.x, level.spawnPoint.y - SPAWN_ABOVE_FLOOR, level.spawnPoint.z);
@@ -127,10 +144,16 @@ export function updateFloorManager(
             // avoid spamming command
             state.isCoolingDown = true;
             setTimeout(() => { state.isCoolingDown = false; }, COOLDOWN_MS);
-        } else if (state.dir !== 0) {
-            notify('right', 'refused', state.dir > 0 ? 'Pas d\'étage au-dessus' : 'Pas d\'étage en dessous');
         }
+        state.offset = 0;
         state.dir = 0;
         state.prevFloorIdx = state.curFloorIdx;
     }
+}
+
+/** "Étage 3 (+2)": the floor and how many floors away it is */
+export function formatFloorOffset(map: SceneMap, floorIdx: number, offset: number): string {
+    const level = map.levels[floorIdx];
+    const name = level ? `Étage ${level.id}` : `Étage ${floorIdx}`;
+    return offset === 0 ? name : `${name} (${offset > 0 ? '+' : ''}${offset})`;
 }
