@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { CACHE_VERSION, type SceneMap, type FloorLevel, type MinimapConfig, type StairConnector, type HistogramBin } from './minimap.js';
-import { buildWalkableGrid, pickSpawn, openingByReconstruction, largestComponent, type SurfaceAt } from './minimapUtils.js';
+import { buildWalkableGrid, pickSpawn, openingByReconstruction, keepNarrowDecks, largestComponent, type SurfaceAt } from './minimapUtils.js';
 
 export type { HistogramBin };
 import { segmentRooms } from './roomSegmentation.js';
@@ -24,6 +24,9 @@ const MIN_WALL_LENGTH = 0.2;
 
 // Free height (m) needed above a spawn point: a standing person, with some margin
 const MIN_SPAWN_HEADROOM = 2.0;
+
+const MIN_WALKWAY_WIDTH = 0.5;
+const MIN_NARROW_DECK_AREA = 10;
 
 // A real stair riser (m): a step change between two cells, whatever the grid size. On a fine grid it's taller than the
 // slope limit over one cell (0.17 m at 0.1 m and 60°), which would stop the flood at every step
@@ -1358,6 +1361,8 @@ async function runBuildSteps(
         // the others are kept whole (corridors, doors, stairs intact); nothing left => the whole floor is noise
         const openingRadius = Math.round(floorOpeningRadius);
         const walkable = openingByReconstruction(rawWalkable, openingRadius);
+        const walkwayRadius = Math.min(openingRadius - 1, Math.floor(MIN_WALKWAY_WIDTH / 2 / gridSize));
+        keepNarrowDecks(walkable, rawWalkable, walkwayRadius, Math.ceil(MIN_NARROW_DECK_AREA / (gridSize * gridSize)));
         const bestComponent = largestComponent(walkable);
 
         if (bestComponent.length === 0) {
