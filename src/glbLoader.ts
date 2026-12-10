@@ -26,7 +26,7 @@ export const MODEL_UNITS: { unit: Exclude<ModelUnit, 'auto'>; label: string; sca
 ];
 
 // Guess a uniform scale factor that brings the model's raw bounding box into a plausible real world size
-function computeAutoScale(model: THREE.Object3D): number {
+export function computeAutoScale(model: THREE.Object3D): number {
     const box = new THREE.Box3().setFromObject(model);
     const size = box.getSize(new THREE.Vector3());
     const rawHeight = size.y || Math.max(size.x, size.z) || 1;

@@ -103,3 +103,7 @@ git merge dev --ff-only
 git tag -a v1.2.0 -m "v1.2.0"
 git push origin main --follow-tags
 ```
+
+# Detection testsuite
+
+`npm run test` scores the scale, floor and stair detection on annotated models and tunes the build parameters: see [testsuite/README.md](testsuite/README.md).

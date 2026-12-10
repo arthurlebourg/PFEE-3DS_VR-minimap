@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import { CACHE_VERSION, type SceneMap, type FloorLevel, type MinimapConfig, type StairConnector, type HistogramBin } from './minimap.js';
-import { buildWalkableGrid, pickSpawn, openingByReconstruction, largestComponent, type SurfaceAt } from './minimapUtils.js';
+import { buildWalkableGrid, pickSpawn, openingByReconstruction, keepNarrowDecks, largestComponent, type SurfaceAt } from './minimapUtils.js';
 
 export type { HistogramBin };
 import { segmentRooms } from './roomSegmentation.js';
@@ -24,6 +24,9 @@ const MIN_WALL_LENGTH = 0.2;
 
 // Free height (m) needed above a spawn point: a standing person, with some margin
 const MIN_SPAWN_HEADROOM = 2.0;
+
+const MIN_WALKWAY_WIDTH = 0.5;
+const MIN_NARROW_DECK_AREA = 10;
 
 // A real stair riser (m): a step change between two cells, whatever the grid size. On a fine grid it's taller than the
 // slope limit over one cell (0.17 m at 0.1 m and 60°), which would stop the flood at every step
@@ -197,6 +200,19 @@ export function castDown(
     return ys;
 }
 
+const _up = new THREE.Vector3(0, 1, 0);
+
+export function castUp(
+    targets: RayTargets,
+    raycaster: THREE.Raycaster,
+    origin: THREE.Vector3,
+    x: number,
+    y: number,
+    z: number,
+): number | undefined {
+    raycaster.set(origin.set(x, y, z), _up);
+    return intersectTargets(raycaster, targets)[0]?.distance;
+}
 
 /**
  * Cast a horizontal ray from (x, y, z) in direction (dx, 0, dz) and return true
@@ -1167,7 +1183,7 @@ export async function buildSceneMap(
     config: MinimapConfig,
     onProgress: BuildProgressCallback = () => { },
     options: BuildOptions = {},
-): Promise<{ map: SceneMap; histogram: HistogramBin[] }> {
+): Promise<{ map: SceneMap; histogram: HistogramBin[]; peakCount: number }> {
     try {
         return await runBuildSteps(scene, config, onProgress, createYielder(options));
     } catch (e) {
@@ -1183,7 +1199,7 @@ async function runBuildSteps(
     config: MinimapConfig,
     onProgress: BuildProgressCallback,
     yielder: BuildYielder,
-): Promise<{ map: SceneMap; histogram: HistogramBin[] }> {
+): Promise<{ map: SceneMap; histogram: HistogramBin[]; peakCount: number }> {
     const {
         gridSize,
         minWalkableArea,
@@ -1345,6 +1361,8 @@ async function runBuildSteps(
         // the others are kept whole (corridors, doors, stairs intact); nothing left => the whole floor is noise
         const openingRadius = Math.round(floorOpeningRadius);
         const walkable = openingByReconstruction(rawWalkable, openingRadius);
+        const walkwayRadius = Math.min(openingRadius - 1, Math.floor(MIN_WALKWAY_WIDTH / 2 / gridSize));
+        keepNarrowDecks(walkable, rawWalkable, walkwayRadius, Math.ceil(MIN_NARROW_DECK_AREA / (gridSize * gridSize)));
         const bestComponent = largestComponent(walkable);
 
         if (bestComponent.length === 0) {
@@ -1548,5 +1566,5 @@ async function runBuildSteps(
         connectors,
     };
 
-    return { map, histogram: bins };
+    return { map, histogram: bins, peakCount: peaks.length };
 }
