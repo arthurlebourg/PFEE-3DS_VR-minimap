@@ -1183,7 +1183,7 @@ export async function buildSceneMap(
     config: MinimapConfig,
     onProgress: BuildProgressCallback = () => { },
     options: BuildOptions = {},
-): Promise<{ map: SceneMap; histogram: HistogramBin[] }> {
+): Promise<{ map: SceneMap; histogram: HistogramBin[]; peakCount: number }> {
     try {
         return await runBuildSteps(scene, config, onProgress, createYielder(options));
     } catch (e) {
@@ -1199,7 +1199,7 @@ async function runBuildSteps(
     config: MinimapConfig,
     onProgress: BuildProgressCallback,
     yielder: BuildYielder,
-): Promise<{ map: SceneMap; histogram: HistogramBin[] }> {
+): Promise<{ map: SceneMap; histogram: HistogramBin[]; peakCount: number }> {
     const {
         gridSize,
         minWalkableArea,
@@ -1566,5 +1566,5 @@ async function runBuildSteps(
         connectors,
     };
 
-    return { map, histogram: bins };
+    return { map, histogram: bins, peakCount: peaks.length };
 }
