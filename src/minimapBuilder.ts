@@ -197,6 +197,19 @@ export function castDown(
     return ys;
 }
 
+const _up = new THREE.Vector3(0, 1, 0);
+
+export function castUp(
+    targets: RayTargets,
+    raycaster: THREE.Raycaster,
+    origin: THREE.Vector3,
+    x: number,
+    y: number,
+    z: number,
+): number | undefined {
+    raycaster.set(origin.set(x, y, z), _up);
+    return intersectTargets(raycaster, targets)[0]?.distance;
+}
 
 /**
  * Cast a horizontal ray from (x, y, z) in direction (dx, 0, dz) and return true

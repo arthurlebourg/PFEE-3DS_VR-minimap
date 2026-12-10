@@ -104,7 +104,8 @@ async function chooseModelScale(selection: StartSelection, model: THREE.Group, a
         startScreen.setProgress(null, label);
         const detection = await detectModelScale(model, autoScale, defaultConfig.normalThreshold, p => startScreen.setProgress(p, label));
         console.log(
-            `Model unit: ${detection.unit ?? 'power of 10'}, scale = ${detection.scale} (auto-scale ${autoScale}, `
+            `Model unit: ${detection.unit ?? (detection.method === 'auto-scale' ? 'power of 10' : 'resized model')}, scale = ${detection.scale} (by ${detection.method}, auto-scale ${autoScale}, `
+            + `rooms ${detection.roomShare === null ? '-' : Math.round(detection.roomShare * 100) + ' %'}, `
             + `${detection.levels} floor levels, storey ${detection.storeyHeight?.toFixed(2) ?? '-'} m, ${detection.rays} rays)`,
         );
         return detection.scale;
