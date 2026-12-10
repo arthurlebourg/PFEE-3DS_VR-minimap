@@ -29,8 +29,31 @@ import { createHistogramHud, createDesktopHistogramPanel, renderHistogram, VR_HI
 import { createLoadingBar } from './loadingBar.js';
 import { createStartScreen, type StartSelection } from './startScreen.js';
 
-// Patch XRWebGLBinding bug
+// Patch XRWebGLBinding bug (Immersive Web Emulator: "Failed to construct 'XRWebGLBinding'"): without it, three
+// renders VR through a classic XRWebGLLayer instead of an XRProjectionLayer
 if ('XRWebGLBinding' in window) delete (window as any).XRWebGLBinding;
+forceWebGLLayerSessions();
+
+/**
+ * three's VRButton always asks for the 'layers' feature. The Quest browser grants it, and once a session has it
+ * the XRWebGLLayer three falls back to (XRWebGLBinding being deleted above) shows nothing: black screen in VR,
+ * while PC + Link and the emulator still display it. Dropping 'layers' from every session request keeps the
+ * XRWebGLLayer path valid on all three
+ */
+function forceWebGLLayerSessions(): void {
+    const xr = navigator.xr as (XRSystem & { offerSession?: XRSystem['requestSession'] }) | undefined;
+    if (!xr) return;
+    const withoutLayers = (init?: XRSessionInit): XRSessionInit | undefined => init && {
+        ...init,
+        requiredFeatures: init.requiredFeatures?.filter(f => f !== 'layers'),
+        optionalFeatures: init.optionalFeatures?.filter(f => f !== 'layers'),
+    };
+    for (const method of ['requestSession', 'offerSession'] as const) {
+        const original = xr[method];
+        if (typeof original !== 'function') continue;
+        xr[method] = (mode: XRSessionMode, init?: XRSessionInit) => original.call(xr, mode, withoutLayers(init));
+    }
+}
 
 // Renderer
 const renderer = new THREE.WebGLRenderer({ antialias: true });
