@@ -157,6 +157,36 @@ export function openingByReconstruction(walkable: boolean[][], radius: number): 
     return result;
 }
 
+export function keepNarrowDecks(walkable: boolean[][], raw: boolean[][], walkwayRadius: number, minCells: number): void {
+    if (walkwayRadius <= 0) return;
+    const rows = raw.length;
+    const cols = raw[0]?.length ?? 0;
+    const DIRS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    const narrow = openingByReconstruction(raw, walkwayRadius);
+    const visited = Array.from({ length: rows }, () => new Array(cols).fill(false));
+
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            if (!narrow[r][c] || walkable[r][c] || visited[r][c]) continue;
+            const cells: [number, number][] = [];
+            const queue: [number, number][] = [[r, c]];
+            visited[r][c] = true;
+            for (let head = 0; head < queue.length; head++) {
+                const [cr, cc] = queue[head];
+                cells.push([cr, cc]);
+                for (const [dr, dc] of DIRS) {
+                    const nr = cr + dr, nc = cc + dc;
+                    if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+                    if (visited[nr][nc] || !narrow[nr][nc]) continue;
+                    visited[nr][nc] = true;
+                    queue.push([nr, nc]);
+                }
+            }
+            if (cells.length >= minCells) for (const [cr, cc] of cells) walkable[cr][cc] = true;
+        }
+    }
+}
+
 // Height (m) of the spawn point above the floor surface
 export const SPAWN_ABOVE_FLOOR = 0.5;
 
