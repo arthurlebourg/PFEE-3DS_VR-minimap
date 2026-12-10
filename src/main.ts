@@ -11,7 +11,7 @@ import {
 import { createFloorManager, updateFloorManager, getActiveFloorIdx, syncFloorWithHeight } from './floorManager.js';
 import { SPAWN_ABOVE_FLOOR } from './minimapUtils.js';
 import { DEFAULT_MINIMAP_CONFIG as defaultConfig } from './defaultConfig.js';
-import { createVRMinimap3D, MINIMAP_DISPLAY_MODES, type MinimapDisplayMode, type VRMinimap3D } from './minimap3D.ts';
+import { createVRMinimap3D, MINIMAP_DISPLAY_MODES, type MinimapDisplayMode, type MinimapMapType, type VRMinimap3D } from './minimap3D.ts';
 import { initXrMove } from './xrMove.ts';
 import { createDebugFloorOverlay, type DebugFloorOverlay } from './debugMinimap.ts';
 import { buildSceneMap, type HistogramBin } from './minimapBuilder.js';
@@ -185,6 +185,19 @@ function cycleMinimapDisplayMode(): void {
     vrMinimap3D.setDisplayMode(next);
     console.log(`Minimap 3D display: ${next}`);
     feedback.notify('left', 'tick', `Vue : ${MINIMAP_DISPLAY_MODE_LABELS[next]}`);
+}
+
+const MINIMAP_MAP_TYPE_LABELS: Record<MinimapMapType, string> = {
+    classic: 'classique',
+    building: 'bâtiment entier',
+};
+
+function toggleMinimapMapType(): void {
+    if (!vrMinimap3D) return;
+    const next: MinimapMapType = vrMinimap3D.getMapType() === 'classic' ? 'building' : 'classic';
+    vrMinimap3D.setMapType(next);
+    console.log(`Minimap 3D map: ${next}`);
+    feedback.notify('left', 'tick', `Carte : ${MINIMAP_MAP_TYPE_LABELS[next]}`);
 }
 
 // Floor state
@@ -809,10 +822,13 @@ window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Left hand = the minimap, in every mode: stick click shows / hides it, trigger changes its display mode.
+// Left hand = the minimap, in every mode: stick click shows / hides it, trigger changes its display mode, a long press its map type.
 // Right grip shows / hides the debug grid of the floors in the scene ('h' on desktop), edit mode included
 let lastVRMinimapBtnState = false;
 let lastVRDisplayModeBtnState = false;
+const MAP_TYPE_HOLD_MS = 500;
+let leftTriggerPressedAt = 0;
+let leftTriggerHeldLong = false;
 let lastVRDebugGridBtnState = false;
 // B opens / closes the menu outside the edit mode (the left controller's Menu button is the Quest browser's own)
 let lastVRMenuBtnState = false;
@@ -838,7 +854,16 @@ function updateVRMinimapToggleInput(): void {
             lastVRMinimapBtnState = stickClicked;
 
             const triggerPressed = gp.buttons[0]?.pressed ?? false;
-            if (triggerPressed && !lastVRDisplayModeBtnState) cycleMinimapDisplayMode();
+            const now = performance.now();
+            if (triggerPressed && !lastVRDisplayModeBtnState) {
+                leftTriggerPressedAt = now;
+                leftTriggerHeldLong = false;
+            } else if (triggerPressed && !leftTriggerHeldLong && now - leftTriggerPressedAt >= MAP_TYPE_HOLD_MS) {
+                leftTriggerHeldLong = true;
+                toggleMinimapMapType();
+            } else if (!triggerPressed && lastVRDisplayModeBtnState && !leftTriggerHeldLong) {
+                cycleMinimapDisplayMode();
+            }
             lastVRDisplayModeBtnState = triggerPressed;
         } else if (source.handedness === 'right') {
             // in edit mode B is the panel's
@@ -872,4 +897,5 @@ window.addEventListener('keydown', e => {
     if ((e.key === 'r' || e.key === 'R') && editMode.active) void rebuildMinimap();
     if (e.key === 'm' || e.key === 'M') toggleMinimap3D();
     if (e.key === 'v' || e.key === 'V') cycleMinimapDisplayMode();
+    if (e.key === 'b' || e.key === 'B') toggleMinimapMapType();
 });

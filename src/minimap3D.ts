@@ -12,6 +12,10 @@ export type MinimapDisplayMode = 'solid' | 'room' | 'roomAndNeighbours';
 
 export const MINIMAP_DISPLAY_MODES: MinimapDisplayMode[] = ['solid', 'room', 'roomAndNeighbours'];
 
+export type MinimapMapType = 'classic' | 'building';
+
+export const MINIMAP_MAP_TYPES: MinimapMapType[] = ['classic', 'building'];
+
 // Off any room (wall footprint, doorway scrap): the nearest room within this many cells is the player's
 const ROOM_SEARCH_CELLS = 3;
 
@@ -56,6 +60,7 @@ export interface Minimap3DConfig {
     playerMarkerColor: number;
     /** How the active floor is drawn */
     displayMode: MinimapDisplayMode;
+    mapType: MinimapMapType;
     /** Wireframe line color and opacity (room display modes) */
     wireColor: number;
     wireOpacity: number;
@@ -88,6 +93,7 @@ export const DEFAULT_MINIMAP_3D_CONFIG: Minimap3DConfig = {
     pedestalBorderColor: 0x00f0ff,
     playerMarkerColor: 0xff3344,
     displayMode: 'solid',
+    mapType: 'classic',
     wireColor: 0x7fe8ff,
     wireOpacity: 0.45,
     neighbourColor: 0x2f7fd0,
@@ -110,6 +116,12 @@ const STAIR_DEEP_SHADE = 0.45;
 const EXPLODE_STEP_MAX = 0.035;
 const EXPLODE_HEIGHT_MAX = 0.15;
 
+const BUILDING_SLAB_OPACITY = 0.95;
+const BUILDING_WALL_OPACITY = 0.8;
+const BUILDING_WIRE_OPACITY = 0.4;
+const BUILDING_ROOM_WIRE_OPACITY = 0.15;
+const BUILDING_HEIGHT_MAX = 0.2;
+
 export type UpperFloorsMode = 'dim' | 'hide';
 
 export type MinimapMount = 'head' | 'hand';
@@ -124,6 +136,7 @@ export interface Floor3D {
     wallEdgesMesh?: THREE.LineSegments;
     /** Floor outline, wall bottoms, wall tops and wall corners as lines (room display modes) */
     wireMesh?: THREE.LineSegments;
+    stairs: THREE.Group;
 }
 
 export interface VRMinimap3D {
@@ -140,6 +153,8 @@ export interface VRMinimap3D {
     getUpperFloorsMode: () => UpperFloorsMode;
     setDisplayMode: (mode: MinimapDisplayMode) => void;
     getDisplayMode: () => MinimapDisplayMode;
+    setMapType: (type: MinimapMapType) => void;
+    getMapType: () => MinimapMapType;
     setWristOffset: (x: number, y: number, z: number) => void;
     setWristTilt: (pitchDegrees: number, yawDegrees?: number) => void;
     setTargetSize: (sizeMeters: number) => void;
@@ -689,9 +704,12 @@ export function createVRMinimap3D(
     const stairColors: Record<StairDirection, number> = { up: config.stairUpColor, down: config.stairDownColor, unknown: config.stairUnknownColor };
     // White: a stair-colored arrow over a flight going down, seen from above, is lost in it
     const stairArrowMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const buildingSlabMat = new THREE.MeshBasicMaterial({ color: config.activeColor, transparent: true, opacity: BUILDING_SLAB_OPACITY, side: THREE.DoubleSide });
+    const buildingWallMat = new THREE.MeshBasicMaterial({ color: config.wallColor, transparent: true, opacity: BUILDING_WALL_OPACITY, side: THREE.DoubleSide });
+    const buildingWireMat = new THREE.LineBasicMaterial({ color: config.wireColor, transparent: true, opacity: BUILDING_WIRE_OPACITY, depthWrite: false });
     const sharedMaterials = [
         slabMat, previewSlabMat, otherSlabMat, wallMat, edgeMat, previewEdgeMat, wireMat, roomSlabMat, roomWallMat, neighbourSlabMat, neighbourWallMat,
-        stairMat, stairArrowMat,
+        stairMat, stairArrowMat, buildingSlabMat, buildingWallMat, buildingWireMat,
     ];
 
     let dynamicDisposables: (THREE.BufferGeometry | THREE.Material)[] = [];
@@ -700,6 +718,7 @@ export function createVRMinimap3D(
     let centerX = 0, centerZ = 0, minY = 0, pedestalRadius = 0.08;
     let currentMap: SceneMap = map;
     let explode = 0, playerFloorIdx = 0;
+    let buildingScale = 1;
     // Exploded view: each floor's place in the stack, lowest first (floor indices may not follow the heights)
     let floorRanks: number[] = [];
 
@@ -717,11 +736,19 @@ export function createVRMinimap3D(
         return config.displayMode !== 'solid' && !currentIsPreview && explode === 0;
     }
 
+    function isBuilding(): boolean {
+        return config.mapType === 'building';
+    }
+
     /** Exploded view: how high a floor is raised, maquette metres (root space) */
-    function floorLift(idx: number): number {
+    function floorLift(idx: number, amount = explode): number {
         const n = floors.length;
-        if (n < 2 || explode === 0) return 0;
-        return explode * (floorRanks[idx] ?? idx) * Math.min(EXPLODE_STEP_MAX, EXPLODE_HEIGHT_MAX / (n - 1));
+        if (n < 2 || amount === 0) return 0;
+        return amount * (floorRanks[idx] ?? idx) * Math.min(EXPLODE_STEP_MAX, EXPLODE_HEIGHT_MAX / (n - 1));
+    }
+
+    function buildingHeight(idx: number): number {
+        return ((floors[idx]?.floorY ?? minY) - minY) * buildingScale * scaleFactor;
     }
 
     function clearRoomHighlight() {
@@ -824,6 +851,9 @@ export function createVRMinimap3D(
         centerX = (minX + maxX) * 0.5;
         centerZ = (minZ + maxZ) * 0.5;
         minY = sceneMap.levels.length > 0 ? Math.min(...sceneMap.levels.map(l => l.floorY)) : 0;
+        const maxY = sceneMap.levels.length > 0 ? Math.max(...sceneMap.levels.map(l => l.floorY)) : 0;
+        const stackHeight = (maxY - minY) * scaleFactor;
+        buildingScale = stackHeight > BUILDING_HEIGHT_MAX ? BUILDING_HEIGHT_MAX / stackHeight : 1;
 
         buildingContainer.scale.setScalar(scaleFactor);
         buildingContainer.position.set(-centerX * scaleFactor, -minY * scaleFactor + 0.002, -centerZ * scaleFactor);
@@ -865,10 +895,11 @@ export function createVRMinimap3D(
                 floorGroup.add(wireMesh);
             }
 
-            floorGroup.add(buildFloorStairs(sceneMap, level));
+            const stairs = buildFloorStairs(sceneMap, level);
+            floorGroup.add(stairs);
 
             buildingContainer.add(floorGroup);
-            floors.push({ id: level.id, floorY: level.floorY, ceilingY: level.ceilingY, group: floorGroup, slabsMesh: slabMesh, wallsMesh: wallMesh, wallEdgesMesh, wireMesh });
+            floors.push({ id: level.id, floorY: level.floorY, ceilingY: level.ceilingY, group: floorGroup, slabsMesh: slabMesh, wallsMesh: wallMesh, wallEdgesMesh, wireMesh, stairs });
         });
 
         const byHeight = floors.map((_, idx) => idx).sort((a, b) => floors[a].floorY - floors[b].floorY);
@@ -887,8 +918,17 @@ export function createVRMinimap3D(
         // A previewed floor is not the player's: no room to highlight, drawn solid
         const roomMode = isRoomMode();
         const exploded = explode > 0;
+        const building = isBuilding() && !exploded;
+        buildingWireMat.opacity = roomMode ? BUILDING_ROOM_WIRE_OPACITY : BUILDING_WIRE_OPACITY;
         floors.forEach((f, idx) => {
             const isActive = idx === currentHighlightIdx;
+            f.wallsMesh.material = building && isActive ? buildingWallMat : wallMat;
+            if (f.wireMesh) {
+                const outline = building && !isActive;
+                f.wireMesh.material = outline ? buildingWireMat : wireMat;
+                f.wireMesh.renderOrder = outline ? 9 : 3;
+            }
+            f.stairs.visible = exploded || isActive;
             if (exploded) {
                 // Every floor: the pointed one and the player's in full, the others faint outlines
                 const isTarget = isActive && currentIsPreview;
@@ -906,15 +946,16 @@ export function createVRMinimap3D(
             }
             if (isActive) {
                 f.group.visible = true;
-                f.slabsMesh.material = currentIsPreview ? previewSlabMat : slabMat;
+                f.slabsMesh.material = currentIsPreview ? previewSlabMat : building ? buildingSlabMat : slabMat;
                 if (f.wallEdgesMesh) f.wallEdgesMesh.material = currentIsPreview ? previewEdgeMat : edgeMat;
             } else {
-                f.group.visible = false;
+                f.group.visible = building;
             }
-            f.slabsMesh.visible = !roomMode;
-            f.wallsMesh.visible = !roomMode;
-            if (f.wallEdgesMesh) f.wallEdgesMesh.visible = !roomMode;
-            if (f.wireMesh) f.wireMesh.visible = roomMode;
+            const wireOnly = roomMode || !isActive;
+            f.slabsMesh.visible = !wireOnly;
+            f.wallsMesh.visible = !wireOnly;
+            if (f.wallEdgesMesh) f.wallEdgesMesh.visible = !wireOnly;
+            if (f.wireMesh) f.wireMesh.visible = wireOnly;
         });
         applyFloorPositions();
         updateRoomHighlight();
@@ -927,7 +968,10 @@ export function createVRMinimap3D(
     function applyFloorPositions() {
         floors.forEach((f, idx) => {
             const base = -(f.floorY - minY);
-            if (explode > 0) f.group.position.y = base + floorLift(idx) / scaleFactor;
+            if (isBuilding()) {
+                const rest = (buildingScale - 1) * (f.floorY - minY);
+                f.group.position.y = THREE.MathUtils.lerp(rest, base + floorLift(idx, 1) / scaleFactor, explode);
+            } else if (explode > 0) f.group.position.y = base + floorLift(idx) / scaleFactor;
             else if (idx === currentHighlightIdx) f.group.position.y = base + (currentIsPreview ? 0.008 / scaleFactor : 0);
             else f.group.position.y = 0;
         });
@@ -950,7 +994,9 @@ export function createVRMinimap3D(
             if (!playerMarker) return;
             const localX = (playerPos.x - centerX) * scaleFactor;
             const localZ = (playerPos.z - centerZ) * scaleFactor;
-            const localY = (explode > 0 ? floorLift(playerFloorIdx) : currentIsPreview ? 0.008 : 0) + 0.003;
+            const lift = isBuilding() ? THREE.MathUtils.lerp(buildingHeight(playerFloorIdx), floorLift(playerFloorIdx, 1), explode)
+                : explode > 0 ? floorLift(playerFloorIdx) : currentIsPreview ? 0.008 : 0;
+            const localY = lift + 0.003;
 
             const dist = Math.hypot(localX, localZ);
             const maxR = pedestalRadius * 0.93;
@@ -996,6 +1042,14 @@ export function createVRMinimap3D(
         },
 
         getDisplayMode: () => config.displayMode,
+
+        setMapType: (type: MinimapMapType) => {
+            if (config.mapType === type) return;
+            config.mapType = type;
+            applyFloorStyling();
+        },
+
+        getMapType: () => config.mapType,
 
         setWristOffset: (x: number, y: number, z: number) => {
             config.wristOffset.set(x, y, z);

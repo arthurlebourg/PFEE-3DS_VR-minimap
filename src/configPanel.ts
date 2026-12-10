@@ -6,7 +6,7 @@ import {
     type MapContext,
     selectNextFloor, toggleAxisMode, nudgeVerticalStep, nudgeHorizontal, cancelPreview, hasPendingPreview,
 } from './floorAdjust.js';
-import { MINIMAP_DISPLAY_MODES, type MinimapDisplayMode, type VRMinimap3D } from './minimap3D.ts';
+import { MINIMAP_DISPLAY_MODES, MINIMAP_MAP_TYPES, type MinimapDisplayMode, type MinimapMapType, type VRMinimap3D } from './minimap3D.ts';
 
 // Desktop panel (HTML overlay)
 
@@ -307,9 +307,9 @@ export function createDesktopConfigPanel(
     Object.assign(mmTitle.style, { marginBottom: '8px', color: '#00f0ff', fontWeight: 'bold' });
     minimapSection.appendChild(mmTitle);
 
-    // Display mode (also V on desktop, right stick click in VR)
+    // Display mode (also V on desktop, left trigger in VR)
     const displayLabel = document.createElement('div');
-    displayLabel.textContent = 'Affichage (V / stick droit) :';
+    displayLabel.textContent = 'Affichage (V / gâchette gauche) :';
     Object.assign(displayLabel.style, { color: '#888', marginBottom: '4px' });
     minimapSection.appendChild(displayLabel);
 
@@ -324,6 +324,23 @@ export function createDesktopConfigPanel(
         displayBtns.set(mode, btn);
     }
     minimapSection.appendChild(displayRow);
+
+    const mapTypeLabel = document.createElement('div');
+    mapTypeLabel.textContent = 'Carte (B / gâchette gauche maintenue) :';
+    Object.assign(mapTypeLabel.style, { color: '#888', marginBottom: '4px' });
+    minimapSection.appendChild(mapTypeLabel);
+
+    const mapTypeRow = document.createElement('div');
+    Object.assign(mapTypeRow.style, { display: 'flex', gap: '4px', marginBottom: '8px' });
+    const mapTypeLabels: Record<MinimapMapType, string> = { classic: 'Classique', building: 'Bâtiment entier' };
+    const mapTypeBtns = new Map<MinimapMapType, HTMLButtonElement>();
+    for (const type of MINIMAP_MAP_TYPES) {
+        const btn = makeSmallBtn(mapTypeLabels[type]);
+        btn.addEventListener('click', () => getVRMinimap3D?.()?.setMapType(type));
+        mapTypeRow.appendChild(btn);
+        mapTypeBtns.set(type, btn);
+    }
+    minimapSection.appendChild(mapTypeRow);
 
     function createMinimapSlider(
         label: string, min: number, max: number, step: number, defaultVal: number,
@@ -485,6 +502,8 @@ export function createDesktopConfigPanel(
 
         const displayMode = getVRMinimap3D?.()?.getDisplayMode();
         for (const [mode, btn] of displayBtns) btn.style.background = mode === displayMode ? '#2668a6' : '#444';
+        const mapType = getVRMinimap3D?.()?.getMapType();
+        for (const [type, btn] of mapTypeBtns) btn.style.background = type === mapType ? '#2668a6' : '#444';
 
         for (const { key } of PARAM_CATEGORIES) {
             const open = state.openCategory === key;
