@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { HistogramBin } from './minimapBuilder.js';
 import { HUD_RENDER_ORDER, type FloorLevel } from './minimap.js';
+import { t } from './i18n.js';
 
 const BG = 'rgba(10,10,10,0.88)';
 const BAR_COLOR = 'rgba(120,160,220,0.85)';
@@ -35,12 +36,12 @@ export function renderHistogram(
     ctx.fillStyle = '#ffee44';
     ctx.font = 'bold 13px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('Histogramme Y', width / 2, 18);
+    ctx.fillText(t('histo.title'), width / 2, 18);
 
     if (histogram.length === 0) {
         ctx.fillStyle = '#888';
         ctx.font = '11px monospace';
-        ctx.fillText('Rebuild pour voir', width / 2, height / 2);
+        ctx.fillText(t('histo.empty'), width / 2, height / 2);
         return;
     }
 

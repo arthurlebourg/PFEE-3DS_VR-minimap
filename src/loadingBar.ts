@@ -1,3 +1,5 @@
+import { t, onLangChange } from './i18n.js';
+
 export interface LoadingBar {
     /** progress in [0, 1] */
     set(progress: number, label: string): void;
@@ -33,7 +35,8 @@ export function createLoadingBar(): LoadingBar {
     // The build doesn't block the scene: tell how to change its parameters meanwhile
     const hint = document.createElement('div');
     Object.assign(hint.style, { marginTop: '6px', color: '#aaa' });
-    hint.textContent = 'E : edit mode (modifier les paramètres)';
+    hint.textContent = t('loadingBar.hint');
+    onLangChange(() => { hint.textContent = t('loadingBar.hint'); });
 
     root.append(text, track, hint);
     document.body.appendChild(root);

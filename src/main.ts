@@ -11,7 +11,7 @@ import {
 import { createFloorManager, updateFloorManager, getActiveFloorIdx, syncFloorWithHeight } from './floorManager.js';
 import { SPAWN_ABOVE_FLOOR } from './minimapUtils.js';
 import { DEFAULT_MINIMAP_CONFIG as defaultConfig } from './defaultConfig.js';
-import { createVRMinimap3D, MINIMAP_DISPLAY_MODES, type MinimapDisplayMode, type MinimapMapType, type VRMinimap3D } from './minimap3D.ts';
+import { createVRMinimap3D, MINIMAP_DISPLAY_MODES, type MinimapMapType, type VRMinimap3D } from './minimap3D.ts';
 import { initXrMove } from './xrMove.ts';
 import { createDebugFloorOverlay, type DebugFloorOverlay } from './debugMinimap.ts';
 import { buildSceneMap, type HistogramBin } from './minimapBuilder.js';
@@ -29,6 +29,7 @@ import { createFloorMoveVisual, type FloorMoveVisual } from './floorAdjustVisual
 import { createHistogramHud, createDesktopHistogramPanel, renderHistogram, VR_HISTOGRAM_PIXEL_RATIO, type HistogramHud } from './histogramPanel.js';
 import { createLoadingBar } from './loadingBar.js';
 import { createStartScreen, type StartSelection } from './startScreen.js';
+import { t, toggleLang, onLangChange, createLanguageButton, translateVRButton, type TKey } from './i18n.js';
 
 // Patch XRWebGLBinding bug (Immersive Web Emulator: "Failed to construct 'XRWebGLBinding'"): without it, three
 // renders VR through a classic XRWebGLLayer instead of an XRProjectionLayer
@@ -98,7 +99,7 @@ async function chooseModelScale(selection: StartSelection, model: THREE.Group, a
     }
 
     try {
-        const label = 'Détection de l\'unité du modèle…';
+        const label = () => t('load.detectUnit');
         startScreen.setProgress(null, label);
         const detection = await detectModelScale(model, autoScale, defaultConfig.normalThreshold, p => startScreen.setProgress(p, label));
         console.log(
@@ -122,16 +123,16 @@ async function loadSelection(): Promise<{
     for (;;) {
         const selection = await startScreen.waitForSelection();
         try {
-            startScreen.setProgress(0, 'Téléchargement du modèle…');
+            startScreen.setProgress(0, () => t('load.download'));
             const { model, sha1, autoScale } = await loadGLB(`/models/${encodeURIComponent(selection.modelFile)}`, (loaded, total) => {
-                if (total === 0) startScreen.setProgress(null, `Téléchargement du modèle… ${(loaded / MB).toFixed(0)} Mo`);
-                else if (loaded < total) startScreen.setProgress(loaded / total, `Téléchargement du modèle… ${(loaded / MB).toFixed(0)} / ${(total / MB).toFixed(0)} Mo`);
-                else startScreen.setProgress(null, 'Préparation du modèle…');
+                if (total === 0) startScreen.setProgress(null, () => t('load.downloadSize', { loaded: (loaded / MB).toFixed(0) }));
+                else if (loaded < total) startScreen.setProgress(loaded / total, () => t('load.downloadProgress', { loaded: (loaded / MB).toFixed(0), total: (total / MB).toFixed(0) }));
+                else startScreen.setProgress(null, () => t('load.prepare'));
             });
 
             let map: SceneMap | null = null;
             if (selection.mapFile) {
-                startScreen.setProgress(null, 'Chargement de la carte…');
+                startScreen.setProgress(null, () => t('load.map'));
                 map = await loadSceneMapFromFile(`/maps/${encodeURIComponent(selection.mapFile)}`, sha1);
                 if (!map) console.warn(`SceneMap: ${selection.mapFile} couldn't be loaded, building the map instead`);
             }
@@ -139,7 +140,7 @@ async function loadSelection(): Promise<{
             model.updateMatrixWorld(true);
             return { selection, model, modelSha1: sha1, map };
         } catch (e) {
-            startScreen.showError(`Échec du chargement de ${selection.modelFile} : ${e instanceof Error ? e.message : e}`);
+            startScreen.showError(t('load.failed', { file: selection.modelFile, error: e instanceof Error ? e.message : String(e) }));
         }
     }
 }
@@ -192,14 +193,9 @@ function toggleMinimap3D(): void {
     hudMinimapVisible = !hudMinimapVisible;
     hudMinimapAnchor.visible = hudMinimapVisible;
     if (vrMinimap3D) vrMinimap3D.setVisible(hudMinimapVisible);
-    feedback.notify('left', 'tick', hudMinimapVisible ? 'Minimap affichée' : 'Minimap masquée');
+    feedback.notify('left', 'tick', hudMinimapVisible ? t('notify.minimapShown') : t('notify.minimapHidden'));
 }
 
-const MINIMAP_DISPLAY_MODE_LABELS: Record<MinimapDisplayMode, string> = {
-    solid: 'pleine',
-    room: 'pièce',
-    roomAndNeighbours: 'pièce + voisines',
-};
 
 // solid -> room -> room and neighbours -> solid
 function cycleMinimapDisplayMode(): void {
@@ -207,20 +203,15 @@ function cycleMinimapDisplayMode(): void {
     const next = MINIMAP_DISPLAY_MODES[(MINIMAP_DISPLAY_MODES.indexOf(vrMinimap3D.getDisplayMode()) + 1) % MINIMAP_DISPLAY_MODES.length];
     vrMinimap3D.setDisplayMode(next);
     console.log(`Minimap 3D display: ${next}`);
-    feedback.notify('left', 'tick', `Vue : ${MINIMAP_DISPLAY_MODE_LABELS[next]}`);
+    feedback.notify('left', 'tick', t('notify.view', { mode: t(`view.${next}` as TKey) }));
 }
-
-const MINIMAP_MAP_TYPE_LABELS: Record<MinimapMapType, string> = {
-    classic: 'classique',
-    building: 'bâtiment entier',
-};
 
 function toggleMinimapMapType(): void {
     if (!vrMinimap3D) return;
     const next: MinimapMapType = vrMinimap3D.getMapType() === 'classic' ? 'building' : 'classic';
     vrMinimap3D.setMapType(next);
     console.log(`Minimap 3D map: ${next}`);
-    feedback.notify('left', 'tick', `Carte : ${MINIMAP_MAP_TYPE_LABELS[next]}`);
+    feedback.notify('left', 'tick', t('notify.mapType', { type: t(`mapType.${next}` as TKey) }));
 }
 
 // Floor state
@@ -310,12 +301,12 @@ async function rebuildMinimap(): Promise<void> {
         built.map.histogram = built.histogram;
         built.map.modelScale = model.scale.x;
         applyMap(built.map, built.histogram);
-        feedback.notify('right', 'done', 'Carte prête');
+        feedback.notify('right', 'done', t('notify.mapReady'));
     } catch (e) {
         if (controller.signal.aborted) return; // restarted or cancelled
         console.error('Minimap build failed:', e);
         editMode.isDirty = true;
-        feedback.notify('right', 'refused', 'Échec du calcul');
+        feedback.notify('right', 'refused', t('notify.buildFailed'));
     } finally {
         if (buildController === controller) {
             buildController = null;
@@ -338,7 +329,7 @@ function cancelBuild(): void {
 /** Rebuild button of the VR panel: build, restart with the edited config, or stop */
 function onRebuildButton(): void {
     const action = getRebuildAction(editMode);
-    feedback.notify('right', 'done', action === 'cancel' ? 'Calcul arrêté' : action === 'restart' ? 'Calcul relancé' : 'Calcul de la carte lancé');
+    feedback.notify('right', 'done', action === 'cancel' ? t('notify.buildStopped') : action === 'restart' ? t('notify.buildRestarted') : t('notify.buildStarted'));
     if (action === 'cancel') cancelBuild();
     else void rebuildMinimap();
 }
@@ -370,12 +361,12 @@ function confirmFloorMove(): void {
     const level = sceneMap.levels[editMode.floors.selectedFloorIdx];
     if (!level) return;
     if (!hasPendingPreview(editMode.floors)) {
-        feedback.notify('right', 'refused', 'Rien à confirmer');
+        feedback.notify('right', 'refused', t('notify.nothingToConfirm'));
         return;
     }
 
     commitFloorMove(editMode.floors, level, sceneMap.gridSize);
-    feedback.notify('right', 'done', `Étage ${level.id} déplacé`);
+    feedback.notify('right', 'done', t('notify.floorMoved', { id: level.id }));
 
     recreateDebugOverlay();
     disposeFloorMoveVisual();
@@ -468,20 +459,20 @@ async function changeMap(): Promise<void> {
 const tutorialProgress = { moveSeconds: 0, zoomed: false, menuOrEdit: false };
 const tutorial = createTutorial(player, camera, [
     {
-        title: 'Se déplacer',
-        text: 'Stick gauche : se déplacer. Stick droit ← → : tourner par crans.',
+        get title() { return t('tuto.move.title'); },
+        get text() { return t('tuto.move.text'); },
         onStart: () => { tutorialProgress.moveSeconds = 0; },
         isDone: () => tutorialProgress.moveSeconds > 1,
     },
     {
-        title: 'La minimap',
-        text: 'Regarde ta main gauche : c\'est la carte du bâtiment, toi en rouge. Maintiens le grip gauche pour l\'agrandir.',
+        get title() { return t('tuto.minimap.title'); },
+        get text() { return t('tuto.minimap.text'); },
         onStart: () => { tutorialProgress.zoomed = false; },
         isDone: () => tutorialProgress.zoomed,
     },
     {
-        title: 'Menu et réglages',
-        text: 'B : menu, aide des contrôles et changement de carte. A : mode édition, pour régler la carte.',
+        get title() { return t('tuto.menu.title'); },
+        get text() { return t('tuto.menu.text'); },
         onStart: () => { tutorialProgress.menuOrEdit = false; },
         isDone: () => tutorialProgress.menuOrEdit,
     },
@@ -768,7 +759,19 @@ if (!sceneMap) {
 }
 
 // VR button only once everything is set up: entering VR earlier would miss the sessionstart listeners (spawn, minimap...)
-document.body.appendChild(VRButton.createButton(renderer));
+const vrButton = VRButton.createButton(renderer);
+translateVRButton(vrButton);
+document.body.appendChild(vrButton);
+
+// Language: the 🌐 button (bottom left) or L on desktop, the menu (B) in VR. Texts drawn once on the debug grid are redrawn
+const languageButton = createLanguageButton();
+Object.assign(languageButton.style, {
+    position: 'fixed', left: '12px', bottom: '20px', zIndex: '999',
+    padding: '6px 10px', background: 'rgba(0,0,0,0.7)', color: '#fff', border: '1px solid #fff',
+    borderRadius: '4px', cursor: 'pointer', fontFamily: 'sans-serif', fontSize: '13px',
+});
+document.body.appendChild(languageButton);
+onLangChange(() => recreateDebugOverlay());
 
 // Main
 const playerDir = new THREE.Vector3();
@@ -823,7 +826,7 @@ renderer.setAnimationLoop(() => {
             const floorBefore = floorState.curFloorIdx;
             syncFloorWithHeight(floorState, sceneMap, getFeetY(player));
             const level = sceneMap.levels[floorState.curFloorIdx];
-            if (floorState.curFloorIdx !== floorBefore && level) feedback.notify('left', 'tick', `Étage ${level.id}`);
+            if (floorState.curFloorIdx !== floorBefore && level) feedback.notify('left', 'tick', t('floor', { id: level.id }));
         }
     }
 
@@ -894,7 +897,7 @@ let lastVRMenuBtnState = false;
 function toggleVRMenu(): void {
     if (vrMenu.isOpen) {
         vrMenu.close();
-        feedback.notify('right', 'tick', 'Menu fermé');
+        feedback.notify('right', 'tick', t('notify.menuClosed'));
     } else {
         vrMenu.open();
     }
@@ -932,7 +935,7 @@ function updateVRMinimapToggleInput(): void {
             const gripPressed = gp.buttons[1]?.pressed ?? false;
             if (gripPressed && !lastVRDebugGridBtnState) {
                 toggleDebugOverlay();
-                feedback.notify('right', 'tick', debugOverlayVisible ? 'Grille de debug affichée' : 'Grille de debug masquée');
+                feedback.notify('right', 'tick', debugOverlayVisible ? t('notify.debugShown') : t('notify.debugHidden'));
             }
             lastVRDebugGridBtnState = gripPressed;
         }
@@ -956,4 +959,5 @@ window.addEventListener('keydown', e => {
     if (e.key === 'm' || e.key === 'M') toggleMinimap3D();
     if (e.key === 'v' || e.key === 'V') cycleMinimapDisplayMode();
     if (e.key === 'b' || e.key === 'B') toggleMinimapMapType();
+    if (e.key === 'l' || e.key === 'L') toggleLang();
 });

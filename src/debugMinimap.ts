@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { SceneMap, FloorLevel, StairConnector } from './minimap.js';
 import { roomColorHex, NO_ROOM_COLOR } from './roomSegmentation.js';
+import { t } from './i18n.js';
 
 const FLOOR_COLORS: readonly number[] = [0x4488ff, 0x44ff88, 0xff8844, 0xff44aa, 0xaaff44, 0xaa44ff, 0x44ffff, 0xffee44];
 const FLOOR_OPACITY = 0.5;
@@ -442,8 +443,8 @@ function buildConnectorLabel(
 
     ctx.fillStyle = '#fff';
     ctx.font = '14px monospace';
-    const dest = !conn.resolved ? '? (non résolu)' : conn.bridged ? `${conn.toFloorId} (projeté)` : String(conn.toFloorId);
-    ctx.fillText(`Escalier ${conn.fromFloorId} → ${dest}`, 10, 26);
+    const dest = !conn.resolved ? t('debug.unresolved') : conn.bridged ? t('debug.bridged', { id: String(conn.toFloorId) }) : String(conn.toFloorId);
+    ctx.fillText(t('debug.stair', { from: conn.fromFloorId, dest }), 10, 26);
 
     const canvasTexture = new THREE.CanvasTexture(canvas);
     const spriteMat = new THREE.SpriteMaterial({ map: canvasTexture, depthTest: false });
@@ -513,7 +514,7 @@ function buildFloorLabel(
     ctx.fillStyle = '#fff';
     ctx.font = '16px monospace';
     const subYs = level.subLevels.map(s => '+ ' + s.absoluteY.toFixed(2) + 'm').join(', ');
-    ctx.fillText(`Étage ${level.id}: ${level.floorY.toFixed(1)}m ${subYs}`, 10, 30);
+    ctx.fillText(`${t('floor', { id: level.id })}: ${level.floorY.toFixed(1)}m ${subYs}`, 10, 30);
 
     const canvasTexture = new THREE.CanvasTexture(canvas);
     const spriteMat = new THREE.SpriteMaterial({ map: canvasTexture, depthTest: false });

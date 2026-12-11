@@ -5,6 +5,7 @@ import { formatFloorOffset, type FloorManagerState } from './floorManager.js';
 import { placePlayerOnFloor } from './player.js';
 import type { Notify } from './feedback.js';
 import type { ControllerRay } from './controllerRay.js';
+import { t } from './i18n.js';
 
 /**
  * Navigation from the minimap: the right controller points at the maquette in the left hand.
@@ -112,7 +113,7 @@ export function createMinimapPointer(
                 floorState.curFloorIdx = target;
                 floorState.prevFloorIdx = target;
                 lockedFloorIdx = null;
-                notify('right', 'done', level ? formatFloorOffset(map, target, offset) : 'Téléporté');
+                notify('right', 'done', level ? formatFloorOffset(map, target, offset) : t('notify.teleported'));
             }
         },
     };
@@ -129,7 +130,7 @@ export function createMinimapPointer(
             const from = lockedFloorIdx ?? hoveredFloorIdx ?? floorState.curFloorIdx;
             const next = from + (stickY < 0 ? 1 : -1);
             if (next < 0 || next >= map.levels.length) {
-                notify('right', 'refused', stickY < 0 ? 'Pas d\'étage au-dessus' : 'Pas d\'étage en dessous');
+                notify('right', 'refused', stickY < 0 ? t('noFloorAbove') : t('noFloorBelow'));
             } else {
                 lockedFloorIdx = next;
                 lastHitAt = performance.now();

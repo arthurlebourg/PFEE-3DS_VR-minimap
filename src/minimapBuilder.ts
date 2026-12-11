@@ -5,6 +5,7 @@ import { buildWalkableGrid, pickSpawn, openingByReconstruction, keepNarrowDecks,
 
 export type { HistogramBin };
 import { segmentRooms } from './roomSegmentation.js';
+import { t } from './i18n.js';
 
 // Globbing grid size = gridSize * factor
 const MACRO_CELL_MULTIPLIER = 4;
@@ -1222,7 +1223,7 @@ async function runBuildSteps(
     console.log(`Bounds : X[${min.x.toFixed(2)}, ${max.x.toFixed(2)}]  Y[${min.y.toFixed(2)}, ${max.y.toFixed(2)}]  Z[${min.z.toFixed(2)}, ${max.z.toFixed(2)}]`);
     console.log(`Global grid : ${cols}×${rows} = ${totalCells} cells`);
 
-    onProgress(0, 'Building BVH…');
+    onProgress(0, t('build.bvh'));
     await yielder.yieldNow();
     console.time('BVH build');
     ensureBoundsTrees(scene);
@@ -1255,13 +1256,13 @@ async function runBuildSteps(
 
     console.log(`Macro grid : ${macroCells.length} starting cells`);
 
-    onProgress(0.05, 'Raycasting floors…');
+    onProgress(0.05, t('build.raycast'));
     await yielder.yieldNow();
     const totalRays = await adaptiveRaycastQueue(
         targets, raycaster, normalThreshold,
         min, gridSize, rayOriginY,
         macroCells, allHits, seen,
-        p => onProgress(0.05 + p * 0.55, 'Raycasting floors…'),
+        p => onProgress(0.05 + p * 0.55, t('build.raycast')),
         yielder,
     );
 
@@ -1271,7 +1272,7 @@ async function runBuildSteps(
     console.groupEnd();
 
     // Histogram Y => pics = floors
-    onProgress(0.6, 'Detecting floors…');
+    onProgress(0.6, t('build.floors'));
     await yielder.yieldNow();
     console.group('Step 2 - Histogram Y');
     console.time('histogram');
@@ -1347,7 +1348,7 @@ async function runBuildSteps(
 
     for (let pi = 0; pi < peaks.length; pi++) {
         const peak = peaks[pi];
-        onProgress(0.62 + (pi / peaks.length) * 0.13, 'Building walkable grids…');
+        onProgress(0.62 + (pi / peaks.length) * 0.13, t('build.grids'));
         await yielder.yieldNow();
         console.group(`    Peak ${pi} Y=${peak.centerY.toFixed(2)}m`);
 
@@ -1454,7 +1455,7 @@ async function runBuildSteps(
 
     for (const level of levels) {
         console.time(`    floor ${level.id}`);
-        const wallLabel = `Detecting walls (floor ${level.id + 1}/${levels.length})…`;
+        const wallLabel = t('build.walls', { n: level.id + 1, total: levels.length });
         level.walls = await buildWallGrid(
             targets, level.walkable, level.floorY, min, config,
             p => onProgress(0.75 + ((level.id + p) / levels.length) * 0.15, wallLabel),
@@ -1474,7 +1475,7 @@ async function runBuildSteps(
     console.time('rooms');
 
     for (const level of levels) {
-        onProgress(0.9 + (level.id / levels.length) * 0.05, 'Segmenting rooms…');
+        onProgress(0.9 + (level.id / levels.length) * 0.05, t('build.rooms'));
         await yielder.yieldNow();
         const { roomIds, rooms } = segmentRooms(
             level.walkable, level.walls, gridSize, min.x, min.z, config
@@ -1492,7 +1493,7 @@ async function runBuildSteps(
     console.groupEnd();
 
     // Step 6 - Stair / ramp connectors between floors
-    onProgress(0.95, 'Detecting stairs…');
+    onProgress(0.95, t('build.stairs'));
     await yielder.yieldNow();
     console.group('Step 6 - Stair connectors');
     console.time('stairs');
@@ -1504,7 +1505,7 @@ async function runBuildSteps(
     // `rejected` (the dropped climbs) is also returned
     const { connectors } = await detectStairConnectors(
         allHits, levels, gridSize, config, targets, raycaster, min, rayOriginY,
-        p => onProgress(0.95 + p * 0.05, 'Detecting stairs…'),
+        p => onProgress(0.95 + p * 0.05, t('build.stairs')),
         yielder,
     );
 

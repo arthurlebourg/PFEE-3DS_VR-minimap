@@ -1,4 +1,5 @@
 import { MODEL_UNITS, type ModelUnit } from './glbLoader.js';
+import { t, getLocale, createLanguageButton, onLangChange } from './i18n.js';
 
 // Catalog served by the dev server (vitePlugins/assetCatalog.ts)
 
@@ -44,8 +45,11 @@ export interface StartSelection {
 export interface StartScreen {
     /** Resolves when the user launches; call again after showError to let them pick again */
     waitForSelection(): Promise<StartSelection>;
-    /** Switch to the loading view. progress in [0, 1], null = indeterminate */
-    setProgress(progress: number | null, label: string): void;
+    /**
+     * Switch to the loading view. progress in [0, 1], null = indeterminate
+     * @param label text, or a function giving it in the current language (follows a language change)
+     */
+    setProgress(progress: number | null, label: string | (() => string)): void;
     /** Back to the selection, with an error message */
     showError(message: string): void;
     close(): void;
@@ -55,7 +59,7 @@ const STORAGE_KEY = 'vr-minimap:start-selection';
 // Unit picked for each model file
 const UNITS_STORAGE_KEY = 'vr-minimap:model-units';
 
-const UNIT_OPTIONS: { unit: ModelUnit; label: string }[] = [{ unit: 'auto', label: 'Auto' }, ...MODEL_UNITS];
+const UNIT_OPTIONS: { unit: ModelUnit; readonly label: string }[] = [{ unit: 'auto', get label() { return t('unit.auto'); } }, ...MODEL_UNITS];
 
 function modelBaseName(file: string): string {
     return file.replace(/\.glb$/i, '');
@@ -105,11 +109,11 @@ function storeUnits(units: Record<string, ModelUnit>): void {
 }
 
 function formatSize(bytes: number): string {
-    return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} Mo` : `${Math.ceil(bytes / 1024)} Ko`;
+    return bytes >= 1024 * 1024 ? t('size.mb', { n: (bytes / (1024 * 1024)).toFixed(1) }) : t('size.kb', { n: Math.ceil(bytes / 1024) });
 }
 
 function formatDate(ms: number): string {
-    return new Date(ms).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+    return new Date(ms).toLocaleString(getLocale(), { dateStyle: 'short', timeStyle: 'short' });
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
@@ -124,6 +128,7 @@ const STYLE = `
 .ss-root { position: fixed; inset: 0; z-index: 2000; overflow-y: auto; background: #0d0f14; color: #e8e8e8;
     font: 16px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; }
 .ss-card { box-sizing: border-box; max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+.ss-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .ss-title { margin: 0 0 4px; font-size: 28px; color: #ffee44; }
 .ss-subtitle { margin: 0 0 28px; color: #9aa0aa; }
 .ss-section { margin-bottom: 28px; }
@@ -152,6 +157,7 @@ const STYLE = `
 .ss-button:focus-visible { outline: 3px solid #ffee44; outline-offset: 2px; }
 .ss-button:disabled { cursor: not-allowed; opacity: 0.5; }
 .ss-launch { width: 100%; min-height: 64px; background: #2a6; color: #fff; font-size: 20px; }
+.ss-lang { min-height: 40px; padding: 0 14px; background: #2b3040; color: #e8e8e8; font-size: 14px; flex: none; }
 .ss-refresh { min-height: 40px; padding: 0 14px; background: #2b3040; color: #e8e8e8; font-size: 14px; }
 .ss-loading { display: flex; flex-direction: column; gap: 14px; padding-top: 18vh; }
 .ss-loading-label { display: flex; justify-content: space-between; gap: 12px; color: #c9cdd6; }
@@ -177,7 +183,8 @@ export function createStartScreen(): StartScreen {
     document.body.appendChild(root);
 
     let catalog: Catalog | null = null;
-    let catalogError: string | null = null;
+    // key of the catalog error, translated when shown
+    let catalogError: 'start.catalogError' | null = null;
     let errorMessage: string | null = null;
     const stored = loadStoredSelection();
     let modelFile: string | null = stored.modelFile ?? null;
@@ -202,7 +209,7 @@ export function createStartScreen(): StartScreen {
             catalog.models.sort((a, b) => a.file.localeCompare(b.file));
         } catch (e) {
             console.error('Catalog unavailable:', e);
-            catalogError = 'Impossible de lister les modèles : le catalogue n\'est servi que par le serveur de dev (npm run dev).';
+            catalogError = 'start.catalogError';
         }
         renderSelection();
     }
@@ -243,19 +250,18 @@ export function createStartScreen(): StartScreen {
         card.replaceChildren();
         loadingFill = loadingText = loadingPercent = null;
 
-        card.append(
-            el('h1', 'ss-title', 'VR Minimap'),
-            el('p', 'ss-subtitle', 'Choisis un modèle et la carte à charger. Sans carte, elle est calculée une fois dans la scène, pendant que tu peux déjà te déplacer et régler ses paramètres.'),
-        );
+        const header = el('div', 'ss-header');
+        header.append(el('h1', 'ss-title', 'VR Minimap'), createLanguageButton('ss-button ss-lang'));
+        card.append(header, el('p', 'ss-subtitle', t('start.subtitle')));
 
         if (errorMessage) card.appendChild(el('div', 'ss-error', errorMessage));
 
         if (catalogError) {
-            card.appendChild(el('div', 'ss-error', catalogError));
+            card.appendChild(el('div', 'ss-error', t(catalogError)));
             return;
         }
         if (!catalog) {
-            card.appendChild(el('p', 'ss-hint', 'Analyse des modèles… (les gros fichiers prennent quelques secondes la première fois)'));
+            card.appendChild(el('p', 'ss-hint', t('start.scanning')));
             return;
         }
 
@@ -264,8 +270,8 @@ export function createStartScreen(): StartScreen {
         // 1. Model
         const modelSection = el('section', 'ss-section');
         const modelHead = el('div', 'ss-section-head');
-        modelHead.appendChild(el('h2', 'ss-section-title', '1. Modèle'));
-        const refreshBtn = el('button', 'ss-button ss-refresh', '↻ Actualiser');
+        modelHead.appendChild(el('h2', 'ss-section-title', t('start.modelTitle')));
+        const refreshBtn = el('button', 'ss-button ss-refresh', t('start.refresh'));
         refreshBtn.type = 'button';
         refreshBtn.addEventListener('click', () => { errorMessage = null; void fetchCatalog(); });
         modelHead.appendChild(refreshBtn);
@@ -273,7 +279,7 @@ export function createStartScreen(): StartScreen {
 
         if (catalog.models.length === 0) {
             const hint = el('p', 'ss-hint');
-            hint.append('Aucun modèle trouvé : ajoute des fichiers ', el('code', '', '.glb'), ' dans le dossier ', el('code', '', 'models/'), '.');
+            hint.append(t('start.noModel.before'), el('code', '', '.glb'), t('start.noModel.middle'), el('code', '', 'models/'), t('start.noModel.after'));
             modelSection.appendChild(hint);
             card.appendChild(modelSection);
             return;
@@ -288,7 +294,7 @@ export function createStartScreen(): StartScreen {
                 el('div', 'ss-option-name', modelBaseName(model.file)),
                 el('div', 'ss-option-meta', formatSize(model.size)),
             );
-            option.label.appendChild(el('span', 'ss-badge', mapCount === 0 ? 'aucune carte' : `${mapCount} carte${mapCount > 1 ? 's' : ''}`));
+            option.label.appendChild(el('span', 'ss-badge', t('start.mapCount', { n: mapCount })));
             modelList.appendChild(option.label);
         }
         modelSection.appendChild(modelList);
@@ -297,7 +303,7 @@ export function createStartScreen(): StartScreen {
         // 2. Map
         const mapSection = el('section', 'ss-section');
         const mapHead = el('div', 'ss-section-head');
-        mapHead.appendChild(el('h2', 'ss-section-title', '2. Carte'));
+        mapHead.appendChild(el('h2', 'ss-section-title', t('start.mapTitle')));
         mapSection.appendChild(mapHead);
 
         const mapList = el('div', 'ss-list');
@@ -305,16 +311,16 @@ export function createStartScreen(): StartScreen {
 
         const noMap = radioOption('ss-map', '', mapFile === null, () => { mapFile = null; renderSelection(); });
         noMap.body.append(
-            el('div', 'ss-option-name', 'Aucune — calculer la carte dans la scène'),
-            el('div', 'ss-option-meta', 'Le calcul tourne en arrière-plan, les paramètres restent modifiables (edit mode : E / bouton A)'),
+            el('div', 'ss-option-name', t('start.noMap.name')),
+            el('div', 'ss-option-meta', t('start.noMap.meta')),
         );
         mapList.appendChild(noMap.label);
 
         for (const map of modelMaps) {
             const option = radioOption('ss-map', map.file, map.file === mapFile, () => { mapFile = map.file; renderSelection(); });
             const details = [
-                `${map.levels} étage${map.levels > 1 ? 's' : ''}`,
-                map.gridSize !== null ? `grille ${map.gridSize.toFixed(2)} m` : null,
+                t('start.mapFloors', { n: map.levels }),
+                map.gridSize !== null ? t('start.mapGrid', { size: map.gridSize.toFixed(2) }) : null,
                 formatDate(map.mtime),
             ].filter(Boolean).join(' · ');
             option.body.append(
@@ -333,8 +339,8 @@ export function createStartScreen(): StartScreen {
             input.addEventListener('change', () => { autoBuild = input.checked; });
             const text = el('div');
             text.append(
-                el('div', 'ss-option-name', 'Lancer le calcul dès l\'arrivée dans la scène'),
-                el('div', 'ss-hint', 'Décoché : la scène s\'ouvre en edit mode pour régler les paramètres avant le premier calcul (utile quand il est long).'),
+                el('div', 'ss-option-name', t('start.autoBuild')),
+                el('div', 'ss-hint', t('start.autoBuildHint')),
             );
             check.append(input, text);
             mapSection.appendChild(check);
@@ -342,9 +348,9 @@ export function createStartScreen(): StartScreen {
 
         const saveHint = el('p', 'ss-hint');
         saveHint.append(
-            'Les cartes sauvegardées (💾 Save map / bouton X) sont téléchargées sous le nom ',
+            t('start.saveHint.before'),
             el('code', '', `${modelBaseName(modelFile!)}_sceneMap.json`),
-            ' : place-les dans ', el('code', '', 'maps/'), ' pour les retrouver ici.',
+            t('start.saveHint.middle'), el('code', '', 'maps/'), t('start.saveHint.after'),
         );
         mapSection.appendChild(saveHint);
         card.appendChild(mapSection);
@@ -354,7 +360,7 @@ export function createStartScreen(): StartScreen {
             const file = modelFile!;
             const unitSection = el('section', 'ss-section');
             const unitHead = el('div', 'ss-section-head');
-            unitHead.appendChild(el('h2', 'ss-section-title', '3. Unité du modèle'));
+            unitHead.appendChild(el('h2', 'ss-section-title', t('start.unitTitle')));
             unitSection.appendChild(unitHead);
 
             const unitList = el('div', 'ss-units');
@@ -366,12 +372,12 @@ export function createStartScreen(): StartScreen {
             }
             unitSection.append(
                 unitList,
-                el('p', 'ss-hint', 'Auto : l\'échelle est devinée à partir de la taille du modèle, puis de la hauteur de ses étages (modèles en pouces ou en pieds). Force l\'unité si les étages paraissent trop hauts ou trop bas.'),
+                el('p', 'ss-hint', t('start.unitHint')),
             );
             card.appendChild(unitSection);
         }
 
-        const launchBtn = el('button', 'ss-button ss-launch', 'Lancer ▶');
+        const launchBtn = el('button', 'ss-button ss-launch', t('start.launch'));
         launchBtn.type = 'button';
         launchBtn.disabled = resolveSelection === null;
         launchBtn.addEventListener('click', () => {
@@ -403,7 +409,9 @@ export function createStartScreen(): StartScreen {
     function renderLoading(): void {
         card.replaceChildren();
         const view = el('div', 'ss-loading');
-        view.appendChild(el('h1', 'ss-title', modelFile ? modelBaseName(modelFile) : 'Chargement'));
+        const header = el('div', 'ss-header');
+        header.append(el('h1', 'ss-title', modelFile ? modelBaseName(modelFile) : t('start.loading')), createLanguageButton('ss-button ss-lang'));
+        view.appendChild(header);
 
         const labelRow = el('div', 'ss-loading-label');
         loadingText = el('span');
@@ -419,6 +427,27 @@ export function createStartScreen(): StartScreen {
         card.appendChild(view);
     }
 
+    // A language change redraws the selection; the loading view keeps its bar, its label follows the next setProgress
+    const unsubscribeLang = onLangChange(() => {
+        if (!loadingFill) renderSelection();
+        else if (lastProgress) setProgress(lastProgress.progress, lastProgress.label());
+    });
+    let lastProgress: { progress: number | null; label: () => string } | null = null;
+
+    function setProgress(progress: number | null, label: string): void {
+        if (!loadingFill) renderLoading();
+        loadingText!.textContent = label;
+        loadingFill!.classList.toggle('is-indeterminate', progress === null);
+        if (progress === null) {
+            loadingFill!.style.width = '';
+            loadingPercent!.textContent = '';
+        } else {
+            const p = Math.round(Math.min(Math.max(progress, 0), 1) * 100);
+            loadingFill!.style.width = `${p}%`;
+            loadingPercent!.textContent = `${p} %`;
+        }
+    }
+
     void fetchCatalog();
 
     return {
@@ -429,23 +458,15 @@ export function createStartScreen(): StartScreen {
             });
         },
         setProgress(progress, label) {
-            if (!loadingFill) renderLoading();
-            loadingText!.textContent = label;
-            loadingFill!.classList.toggle('is-indeterminate', progress === null);
-            if (progress === null) {
-                loadingFill!.style.width = '';
-                loadingPercent!.textContent = '';
-            } else {
-                const p = Math.round(Math.min(Math.max(progress, 0), 1) * 100);
-                loadingFill!.style.width = `${p}%`;
-                loadingPercent!.textContent = `${p} %`;
-            }
+            lastProgress = { progress, label: typeof label === 'function' ? label : () => label };
+            setProgress(progress, lastProgress.label());
         },
         showError(message) {
             errorMessage = message;
             renderSelection();
         },
         close() {
+            unsubscribeLang();
             root.remove();
             style.remove();
         },
