@@ -28,7 +28,7 @@ export function getControlHints(hand: Hand, ctx: ControlContext): ControlHints {
 function leftHints(): ControlHints {
     return {
         thumbstick: 'Se déplacer · clic : minimap',
-        trigger: 'Vue minimap (pleine / pièce / voisines)',
+        trigger: 'Vue minimap (pleine / pièce / voisines) · maintenir : carte classique / bâtiment entier',
         squeeze: 'Maintenir : zoom minimap · + stick droit ↔ : la tourner, clic : la remettre droite',
         x: 'Descendre',
         y: 'Monter',

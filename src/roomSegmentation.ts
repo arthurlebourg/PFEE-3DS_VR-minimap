@@ -115,8 +115,8 @@ function distanceTransform(
     cols: number,
     walkable: boolean[][],
     canStep: (r: number, c: number, d: number) => boolean,
-): Float32Array {
-    const dist = new Float32Array(rows * cols).fill(Infinity);
+): Float64Array {
+    const dist = new Float64Array(rows * cols).fill(Infinity);
     const heap = new MinHeap();
 
     for (let r = 0; r < rows; r++) {

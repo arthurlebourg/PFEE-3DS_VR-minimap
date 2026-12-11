@@ -33,3 +33,5 @@ models/*
 
 # avoid generated maps
 maps/*
+
+testsuite/out/
