@@ -156,6 +156,10 @@ export interface VRMinimap3D {
      * @param amount in [0, 1], animate it for a smooth zoom
      */
     setHandZoom: (amount: number) => void;
+    /** Turn the maquette about its vertical (radians, + = counter-clockwise seen from above), kept until turned again */
+    rotateMap: (deltaRadians: number) => void;
+    /** Back to the maquette's original orientation (the model's axes) */
+    resetMapRotation: () => void;
     /**
      * Exploded view: the floors spread apart vertically, all of them shown, so any floor can be pointed at
      * @param amount in [0, 1] (0 = only the highlighted floor, as usual), animate it for a smooth opening
@@ -657,7 +661,12 @@ export function createVRMinimap3D(
     const buildingContainer = new THREE.Group();
     const pedestalGroup = new THREE.Group();
     let playerMarker: THREE.Group = new THREE.Group();
-    root.add(pedestalGroup, buildingContainer);
+    // Turns the whole maquette (pedestal, building, player marker) about its vertical, set by the player and kept
+    // across rebuilds and mounts. The pick and the aim marker go through world matrices: they follow it
+    const spinGroup = new THREE.Group();
+    spinGroup.name = 'vr-minimap-3d-spin';
+    spinGroup.add(pedestalGroup, buildingContainer);
+    root.add(spinGroup);
 
     // Where the right controller points on the maquette (minimap navigation). In root space: its size doesn't
     // depend on the building's scale. Drawn over the maquette
@@ -879,7 +888,7 @@ export function createVRMinimap3D(
 
         const { group: markerGroup, disposables: markerDisposables } = create3DPlayerMarker(config);
         playerMarker = markerGroup;
-        root.add(playerMarker);
+        spinGroup.add(playerMarker);
         dynamicDisposables.push(...markerDisposables);
 
         applyFloorStyling();
@@ -1088,6 +1097,14 @@ export function createVRMinimap3D(
             handZoom = amount;
             root.position.lerpVectors(config.handOffset, config.handZoomOffset, amount);
             root.scale.setScalar(THREE.MathUtils.lerp(1, config.handZoomScale, amount));
+        },
+
+        rotateMap: (deltaRadians: number) => {
+            spinGroup.rotation.y = (spinGroup.rotation.y + deltaRadians) % (Math.PI * 2);
+        },
+
+        resetMapRotation: () => {
+            spinGroup.rotation.y = 0;
         },
 
         setVisible: (visible: boolean) => {

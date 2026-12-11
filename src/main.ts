@@ -660,7 +660,8 @@ function getVRJoystick(): { x: number; y: number } {
 }
 
 // Right stick left / right turns the view by steps (smooth turning makes people sick). Not in edit mode, where
-// the right stick drives the panels, nor while the trigger is held, where it picks a floor
+// the right stick drives the panels, nor while the trigger is held, where it picks a floor, nor while the left grip
+// zooms the minimap, where it turns the minimap
 const SNAP_TURN_ANGLE = THREE.MathUtils.degToRad(30);
 const SNAP_TURN_THRESHOLD = 0.7;
 const SNAP_TURN_REARM = 0.3; // the stick has to come back near the centre before the next step
@@ -670,6 +671,10 @@ function updateSnapTurn(): void {
     const session = renderer.xr.getSession();
     if (!session || editMode.active || floorState.triggerHeld || minimapPointer.isActive || vrMenu.isOpen) {
         snapTurnArmed = true;
+        return;
+    }
+    if (minimapZoomHeld) {
+        snapTurnArmed = false; // a stick still pushed when the grip is let go doesn't turn the view
         return;
     }
     for (const source of session.inputSources) {
@@ -704,6 +709,33 @@ function updateMinimapZoom(deltaTime: number): void {
     minimapZoom += (target - minimapZoom) * Math.min(1, deltaTime * MINIMAP_ZOOM_SPEED);
     if (Math.abs(target - minimapZoom) < 0.001) minimapZoom = target;
     vrMinimap3D?.setHandZoom(minimapZoom);
+}
+
+// Left grip held (minimap zoomed in): right stick left / right turns the minimap about its vertical, so it can be
+// read in any orientation, a right stick click puts it back. The orientation stays when the grip is let go
+const MINIMAP_SPIN_SPEED = THREE.MathUtils.degToRad(120); // per second, stick fully pushed
+const MINIMAP_SPIN_DEADZONE = 0.15;
+let minimapSpinResetWasPressed = false;
+
+function updateMinimapSpin(deltaTime: number): void {
+    const session = renderer.xr.getSession();
+    const active = !!session && !!vrMinimap3D && minimapZoomHeld && !editMode.active && !vrMenu.isOpen && !minimapPointer.isActive;
+    let resetPressed = false;
+    for (const source of session?.inputSources ?? []) {
+        if (source.handedness !== 'right' || !source.gamepad) continue;
+        resetPressed = source.gamepad.buttons[3]?.pressed ?? false;
+        if (!active) continue;
+        if (resetPressed && !minimapSpinResetWasPressed) {
+            vrMinimap3D!.resetMapRotation();
+            feedback.notify('right', 'tick');
+        }
+        const x = source.gamepad.axes[2] ?? 0;
+        if (Math.abs(x) < MINIMAP_SPIN_DEADZONE) continue;
+        // stick right turns it clockwise seen from above, like a dial
+        vrMinimap3D!.rotateMap(-x * MINIMAP_SPIN_SPEED * deltaTime);
+    }
+    // tracked even when inactive: a click already held when the grip goes down doesn't reset
+    minimapSpinResetWasPressed = resetPressed;
 }
 
 // Pointing at the minimap opens it up (exploded view: every floor shown, spread apart), closed again after
@@ -779,6 +811,7 @@ renderer.setAnimationLoop(() => {
     updateVRMinimapToggleInput();
     updateSnapTurn();
     updateMinimapZoom(timer.getDelta());
+    updateMinimapSpin(timer.getDelta());
 
     const rayReady = renderer.xr.isPresenting && controllerRay.update(player);
     if (editMode.active && vrMenu.isOpen) vrMenu.close(); // A opened the edit mode
