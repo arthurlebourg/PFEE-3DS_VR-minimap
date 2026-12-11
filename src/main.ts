@@ -711,15 +711,16 @@ function updateMinimapZoom(deltaTime: number): void {
     vrMinimap3D?.setHandZoom(minimapZoom);
 }
 
-// Left grip held (minimap zoomed in): right stick left / right turns the minimap about its vertical, so it can be
-// read in any orientation, a right stick click puts it back. The orientation stays when the grip is let go
+// Left grip held (minimap zoomed in) or pointing at the minimap: right stick left / right turns the minimap about its
+// vertical, so it can be read in any orientation, a right stick click puts it back. The orientation stays afterwards.
+// While pointing, stick up / down browses the floors: only a mostly sideways push turns the maquette
 const MINIMAP_SPIN_SPEED = THREE.MathUtils.degToRad(120); // per second, stick fully pushed
 const MINIMAP_SPIN_DEADZONE = 0.15;
 let minimapSpinResetWasPressed = false;
 
 function updateMinimapSpin(deltaTime: number): void {
     const session = renderer.xr.getSession();
-    const active = !!session && !!vrMinimap3D && minimapZoomHeld && !editMode.active && !vrMenu.isOpen && !minimapPointer.isActive;
+    const active = !!session && !!vrMinimap3D && (minimapZoomHeld || minimapPointer.isActive) && !editMode.active && !vrMenu.isOpen;
     let resetPressed = false;
     for (const source of session?.inputSources ?? []) {
         if (source.handedness !== 'right' || !source.gamepad) continue;
@@ -730,7 +731,8 @@ function updateMinimapSpin(deltaTime: number): void {
             feedback.notify('right', 'tick');
         }
         const x = source.gamepad.axes[2] ?? 0;
-        if (Math.abs(x) < MINIMAP_SPIN_DEADZONE) continue;
+        const y = source.gamepad.axes[3] ?? 0;
+        if (Math.abs(x) < MINIMAP_SPIN_DEADZONE || Math.abs(x) < Math.abs(y)) continue;
         // stick right turns it clockwise seen from above, like a dial
         vrMinimap3D!.rotateMap(-x * MINIMAP_SPIN_SPEED * deltaTime);
     }
