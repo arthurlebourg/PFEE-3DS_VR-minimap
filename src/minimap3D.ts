@@ -34,7 +34,7 @@ export interface Minimap3DConfig {
     wristTiltAngle: number;
     /** In VR: position relative to the left controller grip (grip space: -Z along the controller, +Y above it) */
     handOffset: THREE.Vector3;
-    /** In VR: rotation relative to the left controller grip, +X pitch tilts the base towards the user */
+    /** In VR: rotation relative to the left controller grip, +X pitch tilts the base towards the user, -X away from them */
     handRotation: THREE.Euler;
     /** In VR, zoomed in (left grip held): size multiplier of the maquette */
     handZoomScale: number;
@@ -77,7 +77,9 @@ export const DEFAULT_MINIMAP_3D_CONFIG: Minimap3DConfig = {
     wristRotation: new THREE.Euler(THREE.MathUtils.degToRad(55), THREE.MathUtils.degToRad(20), 0),
     wristTiltAngle: THREE.MathUtils.degToRad(55),
     handOffset: new THREE.Vector3(0, 0.07, -0.05),
-    handRotation: new THREE.Euler(THREE.MathUtils.degToRad(25), 0, 0),
+    // Negative pitch: a relaxed hand holds the controller pitched up, which alone tilts the maquette towards the eyes
+    // and flattens it into a top view. This tips it back forward so it sits about level in that rest pose, walls in perspective
+    handRotation: new THREE.Euler(THREE.MathUtils.degToRad(-20), 0, 0),
     handZoomScale: 2.5,
     handZoomOffset: new THREE.Vector3(0, 0.14, -0.12),
     activeColor: 0x00f0ff,
