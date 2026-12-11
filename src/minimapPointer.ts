@@ -11,7 +11,7 @@ import type { ControllerRay } from './controllerRay.js';
  * While it does, the maquette opens up (exploded view: every floor shown, spread apart) and the trigger takes the player
  * to the pointed spot of the pointed floor, n floors above or below in one go.
  * Floors hidden behind others: stick flicks up / down lock the floor above / below (up, centre, up = +2), the ray then
- * only aims at it. Elsewhere, the right controller does as usual (trigger + stick: floors)
+ * only aims at it. Stick left / right turns the maquette meanwhile (main.ts). Elsewhere, the right controller does as usual (trigger + stick: floors)
  */
 
 const TRIGGER_THRESHOLD = 0.5;
@@ -117,10 +117,14 @@ export function createMinimapPointer(
         },
     };
 
-    /** Stick up / down: lock the floor above / below the shown one (stick up = negative axis value) */
+    /**
+     * Stick up / down: lock the floor above / below the shown one (stick up = negative axis value). Only a mostly
+     * vertical push: sideways turns the maquette (main.ts), a diagonal while turning it mustn't change floor
+     */
     function browse(map: SceneMap, floorState: FloorManagerState) {
+        const stickX = ray.gamepad?.axes[2] ?? 0;
         const stickY = ray.gamepad?.axes[3] ?? 0;
-        if (browseArmed && Math.abs(stickY) > BROWSE_THRESHOLD) {
+        if (browseArmed && Math.abs(stickY) > BROWSE_THRESHOLD && Math.abs(stickY) > Math.abs(stickX)) {
             browseArmed = false;
             const from = lockedFloorIdx ?? hoveredFloorIdx ?? floorState.curFloorIdx;
             const next = from + (stickY < 0 ? 1 : -1);

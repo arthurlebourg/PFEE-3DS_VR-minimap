@@ -30,8 +30,31 @@ import { createHistogramHud, createDesktopHistogramPanel, renderHistogram, VR_HI
 import { createLoadingBar } from './loadingBar.js';
 import { createStartScreen, type StartSelection } from './startScreen.js';
 
-// Patch XRWebGLBinding bug
+// Patch XRWebGLBinding bug (Immersive Web Emulator: "Failed to construct 'XRWebGLBinding'"): without it, three
+// renders VR through a classic XRWebGLLayer instead of an XRProjectionLayer
 if ('XRWebGLBinding' in window) delete (window as any).XRWebGLBinding;
+forceWebGLLayerSessions();
+
+/**
+ * three's VRButton always asks for the 'layers' feature. The Quest browser grants it, and once a session has it
+ * the XRWebGLLayer three falls back to (XRWebGLBinding being deleted above) shows nothing: black screen in VR,
+ * while PC + Link and the emulator still display it. Dropping 'layers' from every session request keeps the
+ * XRWebGLLayer path valid on all three
+ */
+function forceWebGLLayerSessions(): void {
+    const xr = navigator.xr as (XRSystem & { offerSession?: XRSystem['requestSession'] }) | undefined;
+    if (!xr) return;
+    const withoutLayers = (init?: XRSessionInit): XRSessionInit | undefined => init && {
+        ...init,
+        requiredFeatures: init.requiredFeatures?.filter(f => f !== 'layers'),
+        optionalFeatures: init.optionalFeatures?.filter(f => f !== 'layers'),
+    };
+    for (const method of ['requestSession', 'offerSession'] as const) {
+        const original = xr[method];
+        if (typeof original !== 'function') continue;
+        xr[method] = (mode: XRSessionMode, init?: XRSessionInit) => original.call(xr, mode, withoutLayers(init));
+    }
+}
 
 // Renderer
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -626,7 +649,8 @@ function getVRJoystick(): { x: number; y: number } {
 }
 
 // Right stick left / right turns the view by steps (smooth turning makes people sick). Not in edit mode, where
-// the right stick drives the panels, nor while the trigger is held, where it picks a floor
+// the right stick drives the panels, nor while the trigger is held, where it picks a floor, nor while the left grip
+// zooms the minimap, where it turns the minimap
 const SNAP_TURN_ANGLE = THREE.MathUtils.degToRad(30);
 const SNAP_TURN_THRESHOLD = 0.7;
 const SNAP_TURN_REARM = 0.3; // the stick has to come back near the centre before the next step
@@ -636,6 +660,10 @@ function updateSnapTurn(): void {
     const session = renderer.xr.getSession();
     if (!session || editMode.active || floorState.triggerHeld || minimapPointer.isActive || vrMenu.isOpen) {
         snapTurnArmed = true;
+        return;
+    }
+    if (minimapZoomHeld) {
+        snapTurnArmed = false; // a stick still pushed when the grip is let go doesn't turn the view
         return;
     }
     for (const source of session.inputSources) {
@@ -670,6 +698,35 @@ function updateMinimapZoom(deltaTime: number): void {
     minimapZoom += (target - minimapZoom) * Math.min(1, deltaTime * MINIMAP_ZOOM_SPEED);
     if (Math.abs(target - minimapZoom) < 0.001) minimapZoom = target;
     vrMinimap3D?.setHandZoom(minimapZoom);
+}
+
+// Left grip held (minimap zoomed in) or pointing at the minimap: right stick left / right turns the minimap about its
+// vertical, so it can be read in any orientation, a right stick click puts it back. The orientation stays afterwards.
+// While pointing, stick up / down browses the floors: only a mostly sideways push turns the maquette
+const MINIMAP_SPIN_SPEED = THREE.MathUtils.degToRad(120); // per second, stick fully pushed
+const MINIMAP_SPIN_DEADZONE = 0.15;
+let minimapSpinResetWasPressed = false;
+
+function updateMinimapSpin(deltaTime: number): void {
+    const session = renderer.xr.getSession();
+    const active = !!session && !!vrMinimap3D && (minimapZoomHeld || minimapPointer.isActive) && !editMode.active && !vrMenu.isOpen;
+    let resetPressed = false;
+    for (const source of session?.inputSources ?? []) {
+        if (source.handedness !== 'right' || !source.gamepad) continue;
+        resetPressed = source.gamepad.buttons[3]?.pressed ?? false;
+        if (!active) continue;
+        if (resetPressed && !minimapSpinResetWasPressed) {
+            vrMinimap3D!.resetMapRotation();
+            feedback.notify('right', 'tick');
+        }
+        const x = source.gamepad.axes[2] ?? 0;
+        const y = source.gamepad.axes[3] ?? 0;
+        if (Math.abs(x) < MINIMAP_SPIN_DEADZONE || Math.abs(x) < Math.abs(y)) continue;
+        // stick right turns it clockwise seen from above, like a dial
+        vrMinimap3D!.rotateMap(-x * MINIMAP_SPIN_SPEED * deltaTime);
+    }
+    // tracked even when inactive: a click already held when the grip goes down doesn't reset
+    minimapSpinResetWasPressed = resetPressed;
 }
 
 // Pointing at the minimap opens it up (exploded view: every floor shown, spread apart), closed again after
@@ -745,6 +802,7 @@ renderer.setAnimationLoop(() => {
     updateVRMinimapToggleInput();
     updateSnapTurn();
     updateMinimapZoom(timer.getDelta());
+    updateMinimapSpin(timer.getDelta());
 
     const rayReady = renderer.xr.isPresenting && controllerRay.update(player);
     if (editMode.active && vrMenu.isOpen) vrMenu.close(); // A opened the edit mode

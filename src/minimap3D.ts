@@ -38,7 +38,7 @@ export interface Minimap3DConfig {
     wristTiltAngle: number;
     /** In VR: position relative to the left controller grip (grip space: -Z along the controller, +Y above it) */
     handOffset: THREE.Vector3;
-    /** In VR: rotation relative to the left controller grip, +X pitch tilts the base towards the user */
+    /** In VR: rotation relative to the left controller grip, +X pitch tilts the base towards the user, -X away from them */
     handRotation: THREE.Euler;
     /** In VR, zoomed in (left grip held): size multiplier of the maquette */
     handZoomScale: number;
@@ -82,7 +82,9 @@ export const DEFAULT_MINIMAP_3D_CONFIG: Minimap3DConfig = {
     wristRotation: new THREE.Euler(THREE.MathUtils.degToRad(55), THREE.MathUtils.degToRad(20), 0),
     wristTiltAngle: THREE.MathUtils.degToRad(55),
     handOffset: new THREE.Vector3(0, 0.07, -0.05),
-    handRotation: new THREE.Euler(THREE.MathUtils.degToRad(25), 0, 0),
+    // Negative pitch: a relaxed hand holds the controller pitched up, which alone tilts the maquette towards the eyes
+    // and flattens it into a top view. This tips it back forward so it sits about level in that rest pose, walls in perspective
+    handRotation: new THREE.Euler(THREE.MathUtils.degToRad(-20), 0, 0),
     handZoomScale: 2.5,
     handZoomOffset: new THREE.Vector3(0, 0.14, -0.12),
     activeColor: 0x00f0ff,
@@ -169,6 +171,10 @@ export interface VRMinimap3D {
      * @param amount in [0, 1], animate it for a smooth zoom
      */
     setHandZoom: (amount: number) => void;
+    /** Turn the maquette about its vertical (radians, + = counter-clockwise seen from above), kept until turned again */
+    rotateMap: (deltaRadians: number) => void;
+    /** Back to the maquette's original orientation (the model's axes) */
+    resetMapRotation: () => void;
     /**
      * Exploded view: the floors spread apart vertically, all of them shown, so any floor can be pointed at
      * @param amount in [0, 1] (0 = only the highlighted floor, as usual), animate it for a smooth opening
@@ -670,7 +676,12 @@ export function createVRMinimap3D(
     const buildingContainer = new THREE.Group();
     const pedestalGroup = new THREE.Group();
     let playerMarker: THREE.Group = new THREE.Group();
-    root.add(pedestalGroup, buildingContainer);
+    // Turns the whole maquette (pedestal, building, player marker) about its vertical, set by the player and kept
+    // across rebuilds and mounts. The pick and the aim marker go through world matrices: they follow it
+    const spinGroup = new THREE.Group();
+    spinGroup.name = 'vr-minimap-3d-spin';
+    spinGroup.add(pedestalGroup, buildingContainer);
+    root.add(spinGroup);
 
     // Where the right controller points on the maquette (minimap navigation). In root space: its size doesn't
     // depend on the building's scale. Drawn over the maquette
@@ -908,7 +919,7 @@ export function createVRMinimap3D(
 
         const { group: markerGroup, disposables: markerDisposables } = create3DPlayerMarker(config);
         playerMarker = markerGroup;
-        root.add(playerMarker);
+        spinGroup.add(playerMarker);
         dynamicDisposables.push(...markerDisposables);
 
         applyFloorStyling();
@@ -1140,6 +1151,14 @@ export function createVRMinimap3D(
             handZoom = amount;
             root.position.lerpVectors(config.handOffset, config.handZoomOffset, amount);
             root.scale.setScalar(THREE.MathUtils.lerp(1, config.handZoomScale, amount));
+        },
+
+        rotateMap: (deltaRadians: number) => {
+            spinGroup.rotation.y = (spinGroup.rotation.y + deltaRadians) % (Math.PI * 2);
+        },
+
+        resetMapRotation: () => {
+            spinGroup.rotation.y = 0;
         },
 
         setVisible: (visible: boolean) => {
