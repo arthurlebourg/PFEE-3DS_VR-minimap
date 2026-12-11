@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FloorManagerState } from './floorManager.js';
 import { roomColorCss, NO_ROOM, type Room } from './roomSegmentation.js';
+import { t } from './i18n.js';
 
 // Bump whenever the SceneMap format changes: older saved maps are then rebuilt
 export const CACHE_VERSION = 13;
@@ -444,7 +445,7 @@ export function renderMinimap(
             ctx.font = `${isPreview ? 'bold ' : ''}${isPreview ? 14 : 12}px monospace`;
             ctx.textAlign = 'center';
             ctx.fillText(
-                `${isCurrent && !isPreview ? '• ' : ''}Étage ${lvl.id}  Y=${lvl.floorY.toFixed(1)}m`,
+                `${isCurrent && !isPreview ? '• ' : ''}${t('floor', { id: lvl.id })}  Y=${lvl.floorY.toFixed(1)}m`,
                 cx, y + 5
             );
         });
@@ -458,7 +459,7 @@ export function renderMinimap(
 
         ctx.fillStyle = '#666';
         ctx.font = '10px monospace';
-        ctx.fillText('relâcher trigger = confirmer', cx, canvasSize - 8);
+        ctx.fillText(t('minimap.releaseToConfirm'), cx, canvasSize - 8);
 
     } else {
         ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -466,7 +467,7 @@ export function renderMinimap(
         ctx.fillStyle = '#fff';
         ctx.font = '11px monospace';
         ctx.textAlign = 'left';
-        ctx.fillText(`Étage ${floor.id}  Y=${floor.floorY.toFixed(1)}m`, 8, 18);
+        ctx.fillText(`${t('floor', { id: floor.id })}  Y=${floor.floorY.toFixed(1)}m`, 8, 18);
     }
 
     if (!floorState?.triggerHeld) {
@@ -559,7 +560,7 @@ function drawStairIcon(
 function drawLegend(ctx: CanvasRenderingContext2D, canvasSize: number): void {
     const entries: { label: string; draw: (x: number, y: number, s: number) => void }[] = [
         {
-            label: 'Pièce',
+            label: t('legend.room'),
             // a few room hues side by side: rooms have one color each
             draw: (x, y, s) => [0, 1, 2].forEach(i => {
                 ctx.fillStyle = roomColorCss(i);
@@ -567,14 +568,14 @@ function drawLegend(ctx: CanvasRenderingContext2D, canvasSize: number): void {
             }),
         },
         {
-            label: 'Couloir',
+            label: t('legend.corridor'),
             draw: (x, y, s) => {
                 ctx.fillStyle = `rgb(${CORRIDOR_RGB})`;
                 ctx.fillRect(x, y, s, s);
             },
         },
         {
-            label: 'Escalier',
+            label: t('legend.stair'),
             draw: (x, y, s) => drawStairIcon(ctx, x + s / 2, y + s / 2, s, STAIR_RGB, 'none'),
         },
     ];

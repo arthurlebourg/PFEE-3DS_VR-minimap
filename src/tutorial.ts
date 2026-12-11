@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Notify } from './feedback.js';
 import { createCanvasPanel, placeInFrontOfHead, roundRect, wrapText } from './vrCanvasPanel.js';
+import { t, getLangVersion } from './i18n.js';
 
 /**
  * First-launch tutorial in VR, 3 steps: move, the minimap, the menu and the edit mode. Each step is done by doing
@@ -8,8 +9,9 @@ import { createCanvasPanel, placeInFrontOfHead, roundRect, wrapText } from './vr
  */
 
 export interface TutorialStep {
-    title: string;
-    text: string;
+    /** in the current language (read again when the language changes) */
+    readonly title: string;
+    readonly text: string;
     /** Called when the step shows: reset what isDone watches, so what was done before doesn't count */
     onStart?: () => void;
     /** Polled every frame while the step is shown */
@@ -59,8 +61,10 @@ export function createTutorial(parent: THREE.Object3D, camera: THREE.Camera, ste
 
     let stepIdx = wasDone() ? steps.length : 0;
     let placedStep = -1;
+    let drawnLang = getLangVersion();
 
     function draw(): void {
+        drawnLang = getLangVersion();
         const step = steps[stepIdx];
         const ctx = card.begin();
         ctx.fillStyle = 'rgba(10,12,18,0.93)';
@@ -74,7 +78,7 @@ export function createTutorial(parent: THREE.Object3D, camera: THREE.Camera, ste
         ctx.textAlign = 'left';
         ctx.fillStyle = '#9fd8ff';
         ctx.font = 'bold 12px sans-serif';
-        ctx.fillText(`TUTORIEL · ÉTAPE ${stepIdx + 1}/${steps.length}`, 18, 26);
+        ctx.fillText(t('tuto.header', { n: stepIdx + 1, total: steps.length }), 18, 26);
         ctx.fillStyle = '#ffee44';
         ctx.font = 'bold 20px sans-serif';
         ctx.fillText(step.title, 18, 54);
@@ -85,7 +89,7 @@ export function createTutorial(parent: THREE.Object3D, camera: THREE.Camera, ste
 
         ctx.fillStyle = '#888';
         ctx.font = 'italic 11px sans-serif';
-        ctx.fillText('Fais-le pour passer à la suite', 18, CARD_H - 14);
+        ctx.fillText(t('tuto.footer'), 18, CARD_H - 14);
         card.commit();
     }
 
@@ -108,17 +112,19 @@ export function createTutorial(parent: THREE.Object3D, camera: THREE.Camera, ste
                 draw();
                 steps[stepIdx].onStart?.();
                 placedStep = stepIdx;
+            } else if (drawnLang !== getLangVersion()) {
+                draw(); // language changed while the card is shown
             }
             anchor.visible = !hidden;
 
             if (!steps[stepIdx].isDone()) return;
             stepIdx++;
             if (stepIdx < steps.length) {
-                notify('right', 'done', `Étape ${stepIdx}/${steps.length} réussie`);
+                notify('right', 'done', t('notify.stepDone', { n: stepIdx, total: steps.length }));
             } else {
                 anchor.visible = false;
                 rememberDone();
-                notify('right', 'done', 'Tutoriel terminé · B : menu et aide');
+                notify('right', 'done', t('notify.tutorialDone'));
             }
         },
     };

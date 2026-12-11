@@ -4,6 +4,7 @@ import type { SceneMap } from './minimap.js';
 import { placePlayerOnFloor } from './player.js';
 import { noFeedback, type Notify } from './feedback.js';
 import { SPAWN_ABOVE_FLOOR } from './minimapUtils.js';
+import { t } from './i18n.js';
 
 // trigger value in [0,1]
 const TRIGGER_THRESHOLD = 0.5;
@@ -120,7 +121,7 @@ export function updateFloorManager(
             const step = joystickY < 0 ? 1 : -1; // stick up = negative axis value
             const target = state.curFloorIdx + state.offset + step;
             if (target < 0 || target >= map.levels.length) {
-                notify('right', 'refused', step > 0 ? 'Pas d\'étage au-dessus' : 'Pas d\'étage en dessous');
+                notify('right', 'refused', step > 0 ? t('noFloorAbove') : t('noFloorBelow'));
             } else {
                 state.offset += step;
                 state.dir = step;
@@ -139,7 +140,7 @@ export function updateFloorManager(
             const level = map.levels[target];
             placePlayerOnFloor(player, camera, level.spawnPoint.x, level.spawnPoint.y - SPAWN_ABOVE_FLOOR, level.spawnPoint.z);
 
-            notify('right', 'done', `Étage ${level.id}`);
+            notify('right', 'done', t('floor', { id: level.id }));
 
             // avoid spamming command
             state.isCoolingDown = true;
@@ -151,9 +152,9 @@ export function updateFloorManager(
     }
 }
 
-/** "Étage 3 (+2)": the floor and how many floors away it is */
+/** "Étage 3 (+2)" / "Floor 3 (+2)": the floor and how many floors away it is */
 export function formatFloorOffset(map: SceneMap, floorIdx: number, offset: number): string {
     const level = map.levels[floorIdx];
-    const name = level ? `Étage ${level.id}` : `Étage ${floorIdx}`;
+    const name = t('floor', { id: level ? level.id : floorIdx });
     return offset === 0 ? name : `${name} (${offset > 0 ? '+' : ''}${offset})`;
 }

@@ -5,9 +5,10 @@ import { drawControlsHelp, HELP_H, HELP_W } from './controlsHelp.js';
 import {
     createCanvasPanel, panelPointAt, placeInFrontOfHead, regionAt, roundRect, type Region,
 } from './vrCanvasPanel.js';
+import { t, getLangVersion, toggleLang, type TKey } from './i18n.js';
 
 /**
- * VR menu, right B outside the edit mode: controls help, tutorial, change map. In front of the user, driven by the
+ * VR menu, right B outside the edit mode: controls help, tutorial, language, change map. In front of the user, driven by the
  * right controller's ray (trigger clicks) or its stick (↕ choose, click). B again closes it
  */
 
@@ -29,22 +30,24 @@ export interface VRMenu {
     dispose: () => void;
 }
 
-type MenuItem = 'help' | 'tutorial' | 'changeMap' | 'close';
+type MenuItem = 'help' | 'tutorial' | 'language' | 'changeMap' | 'close';
 type MenuTarget = { kind: 'item'; item: MenuItem } | { kind: 'back' };
 
-const MENU_ITEMS: MenuItem[] = ['help', 'tutorial', 'changeMap', 'close'];
-const MENU_LABELS: Record<MenuItem, string> = {
-    help: 'Aide des contrôles',
-    tutorial: 'Revoir le tutoriel',
-    changeMap: 'Changer de carte',
-    close: 'Fermer',
+const MENU_ITEMS: MenuItem[] = ['help', 'tutorial', 'language', 'changeMap', 'close'];
+// The language item shows the current language, a click switches French <-> English
+const MENU_LABELS: Record<MenuItem, TKey> = {
+    help: 'menu.help',
+    tutorial: 'menu.tutorial',
+    language: 'lang.menu',
+    changeMap: 'menu.changeMap',
+    close: 'menu.close',
 };
 // "Change map" leaves the session: a second click within this delay confirms it
 const CONFIRM_MS = 3000;
 
 const PLACEMENT = { distance: 0.6, below: 0.15, tilt: THREE.MathUtils.degToRad(-10) };
 
-const MENU_W = 256, MENU_H = 220;
+const MENU_W = 256, MENU_H = 260;
 const ITEM_TOP = 44, ITEM_H = 36, ITEM_GAP = 4;
 // The help is wider than the menu: a bit further away, so it fits in the view
 const HELP_SIZE_M = 0.8;
@@ -80,6 +83,7 @@ export function createVRMenu(
     let selected = 0;
     let confirmUntil = 0;
     let dirty = true;
+    let drawnLang = getLangVersion();
     let menuRegions: Region<MenuTarget>[] = [];
     let helpRegions: Region<MenuTarget>[] = [];
 
@@ -115,18 +119,22 @@ export function createVRMenu(
                 close();
                 actions.restartTutorial();
                 break;
+            case 'language':
+                toggleLang();
+                notify('right', 'done', t('lang.changed'));
+                break;
             case 'changeMap':
                 if (performance.now() < confirmUntil) {
                     close();
                     actions.changeMap();
                 } else {
                     confirmUntil = performance.now() + CONFIRM_MS;
-                    notify('right', 'refused', 'Cliquer encore pour confirmer');
+                    notify('right', 'refused', t('notify.clickToConfirm'));
                 }
                 break;
             case 'close':
                 close();
-                notify('right', 'tick', 'Menu fermé');
+                notify('right', 'tick', t('notify.menuClosed'));
                 break;
         }
         dirty = true;
@@ -142,7 +150,7 @@ export function createVRMenu(
         ctx.fillStyle = '#ffee44';
         ctx.font = 'bold 16px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Menu', MENU_W / 2, 28);
+        ctx.fillText(t('menu.title'), MENU_W / 2, 28);
 
         const confirming = performance.now() < confirmUntil;
         MENU_ITEMS.forEach((item, i) => {
@@ -161,12 +169,12 @@ export function createVRMenu(
             }
             ctx.fillStyle = '#fff';
             ctx.font = `${isSelected ? 'bold ' : ''}14px sans-serif`;
-            ctx.fillText(isConfirm ? 'Confirmer : quitter la carte' : MENU_LABELS[item], MENU_W / 2, y + ITEM_H / 2 + 5);
+            ctx.fillText(isConfirm ? t('menu.confirmChangeMap') : t(MENU_LABELS[item]), MENU_W / 2, y + ITEM_H / 2 + 5);
         });
 
         ctx.fillStyle = '#888';
         ctx.font = '10px sans-serif';
-        ctx.fillText('viser + gâchette · stick ↕ + clic · B : fermer', MENU_W / 2, MENU_H - 10);
+        ctx.fillText(t('menu.hint'), MENU_W / 2, MENU_H - 10);
         menuPanel.commit();
     }
 
@@ -184,7 +192,7 @@ export function createVRMenu(
         ctx.fillStyle = '#fff';
         ctx.font = 'bold 14px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('← Retour (clic stick)', backX + backW / 2, backY + 20);
+        ctx.fillText(t('menu.back'), backX + backW / 2, backY + 20);
         helpPanel.commit();
     }
 
@@ -217,6 +225,12 @@ export function createVRMenu(
             const stickClickHeld = gamepad?.buttons[3]?.pressed ?? false;
             const stickClicked = stickClickHeld && !stickClickWasHeld;
             stickClickWasHeld = stickClickHeld;
+
+            // A language change redraws the open panel
+            if (drawnLang !== getLangVersion()) {
+                drawnLang = getLangVersion();
+                dirty = true;
+            }
 
             // A confirmation running out redraws the button
             if (confirmUntil && performance.now() >= confirmUntil) {

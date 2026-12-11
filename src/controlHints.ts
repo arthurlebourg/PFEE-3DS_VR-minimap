@@ -1,4 +1,5 @@
 import type { EditPanel, RebuildAction } from './editMode.js';
+import { t } from './i18n.js';
 
 export type Hand = 'left' | 'right';
 
@@ -17,7 +18,7 @@ export interface ControlContext {
 }
 
 /**
- * What each button of a controller does in the current context. The single description of the VR controls, for the
+ * What each button of a controller does in the current context, in the current language. The single description of the VR controls, for the
  * help shown in the headset: keep it in step with the input code (main.ts, editMode.ts, floorManager.ts)
  */
 export function getControlHints(hand: Hand, ctx: ControlContext): ControlHints {
@@ -27,11 +28,11 @@ export function getControlHints(hand: Hand, ctx: ControlContext): ControlHints {
 // The left hand is the minimap's (and moving), the same in every mode
 function leftHints(): ControlHints {
     return {
-        thumbstick: 'Se déplacer · clic : minimap',
-        trigger: 'Vue minimap (pleine / pièce / voisines) · maintenir : carte classique / bâtiment entier',
-        squeeze: 'Maintenir : zoom minimap · + stick droit ↔ : la tourner, clic : la remettre droite',
-        x: 'Descendre',
-        y: 'Monter',
+        thumbstick: t('hint.left.thumbstick'),
+        trigger: t('hint.left.trigger'),
+        squeeze: t('hint.left.squeeze'),
+        x: t('hint.left.x'),
+        y: t('hint.left.y'),
     };
 }
 
@@ -39,29 +40,29 @@ function leftHints(): ControlHints {
 function rightHints({ editActive, panel, rebuildAction, hasMap }: ControlContext): ControlHints {
     if (!editActive) {
         return {
-            thumbstick: '↔ tourner · grip gauche ou en visant la minimap : ↔ la tourner, clic la remettre droite · en visant la minimap ↕ : étage visé (±1 par cran)',
-            trigger: 'Viser un étage de la minimap : y aller · maintenir + stick ↕ : ±n étages',
-            squeeze: 'Grille de debug',
-            a: 'Mode édition',
-            b: 'Menu : aide des contrôles, tutoriel, changer de carte',
+            thumbstick: t('hint.right.thumbstick'),
+            trigger: t('hint.right.trigger'),
+            squeeze: t('hint.debugGrid'),
+            a: t('hint.right.a'),
+            b: t('hint.right.b'),
         };
     }
     if (panel === 'config') {
         return {
-            thumbstick: '↕ choisir · ↔ onglet · clic : valider',
-            trigger: 'Viser le panneau : cliquer / glisser · maintenir + stick ↔ : régler',
-            squeeze: 'Grille de debug',
-            a: 'Quitter l\'édition',
-            b: rebuildAction === 'cancel' ? 'Arrêter le calcul'
-                : rebuildAction === 'restart' ? 'Relancer le calcul'
-                : hasMap ? 'Recalculer la carte' : 'Calculer la carte',
+            thumbstick: t('hint.config.thumbstick'),
+            trigger: t('hint.config.trigger'),
+            squeeze: t('hint.debugGrid'),
+            a: t('hint.leaveEdit'),
+            b: rebuildAction === 'cancel' ? t('hint.stopBuild')
+                : rebuildAction === 'restart' ? t('hint.restartBuild')
+                : hasMap ? t('hint.rebuild') : t('hint.build'),
         };
     }
     return {
-        thumbstick: '↕ étage · ↔ onglet · clic : axe',
-        trigger: 'Viser le panneau : cliquer · maintenir + stick : déplacer',
-        squeeze: 'Grille de debug',
-        a: 'Quitter l\'édition',
-        b: 'Confirmer le déplacement',
+        thumbstick: t('hint.floors.thumbstick'),
+        trigger: t('hint.floors.trigger'),
+        squeeze: t('hint.debugGrid'),
+        a: t('hint.leaveEdit'),
+        b: t('hint.floors.b'),
     };
 }

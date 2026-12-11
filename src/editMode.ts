@@ -4,57 +4,63 @@ import {
     selectNextFloor, toggleAxisMode, nudgeVertical, nudgeHorizontal, cancelPreview, hasPendingPreview,
 } from './floorAdjust.js';
 import { noFeedback, type Notify } from './feedback.js';
+import { t, type TKey } from './i18n.js';
 
 export type ParamCategory = 'general' | 'floors' | 'walls' | 'stairs' | 'rooms';
 
 /** Param groups, shown as collapsible sections (only one open at a time) */
-export const PARAM_CATEGORIES: { key: ParamCategory; label: string }[] = [
-    { key: 'general', label: 'Général' },
-    { key: 'floors', label: 'Détection des sols' }, // not 'Étages': that's the floor repositioning tab
-    { key: 'walls', label: 'Murs' },
-    { key: 'stairs', label: 'Escaliers' },
-    { key: 'rooms', label: 'Pièces & couloirs' },
-];
+export const PARAM_CATEGORIES: { readonly key: ParamCategory; readonly label: string }[] = (
+    ['general', 'floors', 'walls', 'stairs', 'rooms'] as const
+).map(key => ({
+    key,
+    // in the current language ('floors' is the floor detection, not the floor repositioning tab)
+    get label() { return t(`cat.${key}` as TKey); },
+}));
 
 /**
  * @typedef EditableParam
  * @prop key MinimapConfig field this param controls
  * @prop category Section the param is listed under
- * @prop label Human-readable name shown in the panels
+ * @prop label Human-readable name shown in the panels, in the current language
  * @prop min/max/step Slider / stick adjustment range
  */
 export interface EditableParam {
     key: keyof MinimapConfig;
     category: ParamCategory;
-    label: string;
+    readonly label: string;
     min: number;
     max: number;
     step: number;
 }
 
-export const EDITABLE_PARAMS: EditableParam[] = [
+const PARAM_RANGES: Omit<EditableParam, 'label'>[] = [
     // Smaller cells = finer map but ~1/gridSize² more rays (slower build); radii/areas in cells shrink with it
-    { key: 'gridSize', category: 'general', label: 'Grid size (m)', min: 0.05, max: 1.0, step: 0.05 },
-    { key: 'normalThreshold', category: 'floors', label: 'Floor normal thr.', min: 0.1, max: 1.0, step: 0.01 },
-    { key: 'minFloorGap', category: 'floors', label: 'Min floor gap', min: 0.05, max: 2.0, step: 0.01 },
-    { key: 'histoHeightSize', category: 'floors', label: 'Histogram slice', min: 0.02, max: 0.5, step: 0.01 },
-    { key: 'minPeakArea', category: 'floors', label: 'Min peak area', min: 0.5, max: 20, step: 0.5 },
-    { key: 'floorOpeningRadius', category: 'floors', label: 'Opening radius', min: 0, max: 5, step: 1 },
+    { key: 'gridSize', category: 'general', min: 0.05, max: 1.0, step: 0.05 },
+    { key: 'normalThreshold', category: 'floors', min: 0.1, max: 1.0, step: 0.01 },
+    { key: 'minFloorGap', category: 'floors', min: 0.05, max: 2.0, step: 0.01 },
+    { key: 'histoHeightSize', category: 'floors', min: 0.02, max: 0.5, step: 0.01 },
+    { key: 'minPeakArea', category: 'floors', min: 0.5, max: 20, step: 0.5 },
+    { key: 'floorOpeningRadius', category: 'floors', min: 0, max: 5, step: 1 },
     // Under 1.0 m furniture becomes walls, over 1.8 m door lintels close the doors
-    { key: 'wallScanHeight', category: 'walls', label: 'Wall scan height', min: 1.0, max: 1.8, step: 0.05 },
+    { key: 'wallScanHeight', category: 'walls', min: 1.0, max: 1.8, step: 0.05 },
     // Only matters for tilted or curved walls: too low misses them, too high takes seats and slopes for walls
-    { key: 'wallNormalThreshold', category: 'walls', label: 'Wall normal thr.', min: 0.2, max: 0.4, step: 0.05 },
-    { key: 'minStairArea', category: 'stairs', label: 'Min stair area', min: 0.05, max: 5, step: 0.05 },
-    { key: 'maxStairArea', category: 'stairs', label: 'Max stair area', min: 1, max: 30, step: 0.5 },
-    { key: 'maxSlopeDeg', category: 'stairs', label: 'Stair max slope (°)', min: 20, max: 85, step: 1 },
-    { key: 'stairFlatTolerance', category: 'stairs', label: 'Stair flat tolerance', min: 0, max: 0.2, step: 0.01 },
-    { key: 'maxLandingRun', category: 'stairs', label: 'Max landing run', min: 0.2, max: 5, step: 0.1 },
-    { key: 'doorWidth', category: 'rooms', label: 'Door width', min: 0.4, max: 3.0, step: 0.05 },
-    { key: 'minRoomArea', category: 'rooms', label: 'Min room area', min: 0.25, max: 20, step: 0.25 },
-    { key: 'minRoomWidth', category: 'rooms', label: 'Min room width', min: 0, max: 2.0, step: 0.05 },
-    { key: 'corridorMaxWidth', category: 'rooms', label: 'Corridor max width', min: 0.5, max: 5.0, step: 0.1 },
-    { key: 'corridorMinElongation', category: 'rooms', label: 'Corridor min elong.', min: 1.5, max: 15, step: 0.5 },
+    { key: 'wallNormalThreshold', category: 'walls', min: 0.2, max: 0.4, step: 0.05 },
+    { key: 'minStairArea', category: 'stairs', min: 0.05, max: 5, step: 0.05 },
+    { key: 'maxStairArea', category: 'stairs', min: 1, max: 30, step: 0.5 },
+    { key: 'maxSlopeDeg', category: 'stairs', min: 20, max: 85, step: 1 },
+    { key: 'stairFlatTolerance', category: 'stairs', min: 0, max: 0.2, step: 0.01 },
+    { key: 'maxLandingRun', category: 'stairs', min: 0.2, max: 5, step: 0.1 },
+    { key: 'doorWidth', category: 'rooms', min: 0.4, max: 3.0, step: 0.05 },
+    { key: 'minRoomArea', category: 'rooms', min: 0.25, max: 20, step: 0.25 },
+    { key: 'minRoomWidth', category: 'rooms', min: 0, max: 2.0, step: 0.05 },
+    { key: 'corridorMaxWidth', category: 'rooms', min: 0.5, max: 5.0, step: 0.1 },
+    { key: 'corridorMinElongation', category: 'rooms', min: 1.5, max: 15, step: 0.5 },
 ];
+
+export const EDITABLE_PARAMS: EditableParam[] = PARAM_RANGES.map(param => ({
+    ...param,
+    get label() { return t(`param.${param.key}` as TKey); },
+}));
 
 export type ConfigAction = 'reset' | 'save';
 
@@ -163,8 +169,8 @@ export function getConfigRows(state: EditModeState): ConfigRow[] {
             for (const param of params) rows.push({ kind: 'param', param });
         }
     }
-    rows.push({ kind: 'action', action: 'reset', label: 'Valeurs par défaut' });
-    rows.push({ kind: 'action', action: 'save', label: 'Sauvegarder la carte' });
+    rows.push({ kind: 'action', action: 'reset', label: t('vr.defaults') });
+    rows.push({ kind: 'action', action: 'save', label: t('vr.save') });
     return rows;
 }
 
@@ -243,23 +249,23 @@ export function createPanelActionPress(
         switch (action) {
             case 'reset':
                 resetToDefaults(state);
-                notify('right', 'done', 'Valeurs par défaut rétablies');
+                notify('right', 'done', t('notify.defaultsRestored'));
                 break;
             case 'save':
                 if (getMapContext().levelCount === 0) {
-                    notify('right', 'refused', 'Aucune carte à sauvegarder');
+                    notify('right', 'refused', t('notify.nothingToSave'));
                     return;
                 }
                 onSaveMap();
-                notify('right', 'done', 'Carte sauvegardée');
+                notify('right', 'done', t('notify.mapSaved'));
                 break;
             case 'cancelFloorMove':
                 if (!hasPendingPreview(state.floors)) {
-                    notify('right', 'refused', 'Rien à annuler');
+                    notify('right', 'refused', t('notify.nothingToCancel'));
                     return;
                 }
                 cancelPreview(state.floors);
-                notify('right', 'done', 'Déplacement annulé');
+                notify('right', 'done', t('notify.moveCancelled'));
                 break;
         }
         state.actionFlash = { action, at: performance.now() };
@@ -317,7 +323,7 @@ export function createEditModeInputHandler(
         const [toggled, toggleHeld] = pressedEdge(rightGp, 4, prevToggle);
         if (toggled) {
             state.active = !state.active;
-            notify('right', 'tick', state.active ? 'Mode édition' : 'Édition fermée');
+            notify('right', 'tick', state.active ? t('notify.editOn') : t('notify.editOff'));
         }
         prevToggle = toggleHeld;
 
@@ -394,7 +400,7 @@ export function createEditModeInputHandler(
                     press('cancelFloorMove');
                 } else {
                     toggleAxisMode(floors);
-                    notify('right', 'tick', floors.axisMode === 'vertical' ? 'Axe : vertical' : 'Axe : horizontal');
+                    notify('right', 'tick', floors.axisMode === 'vertical' ? t('axis.verticalShort') : t('axis.horizontalShort'));
                 }
             }
             prevRightStickClick = stickClickHeld;

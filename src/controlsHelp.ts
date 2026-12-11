@@ -1,5 +1,6 @@
 import { getControlHints, type ControlContext, type ControllerButton, type Hand } from './controlHints.js';
 import { roundRect, wrapText } from './vrCanvasPanel.js';
+import { t } from './i18n.js';
 
 /**
  * Controls help: both Touch controllers drawn apart, each button linked by a line to what it does, the left
@@ -11,10 +12,12 @@ export const HELP_H = 540;
 
 type HelpButton = ControllerButton;
 
-const BUTTON_NAMES: Record<Hand, Partial<Record<HelpButton, string>>> = {
-    left: { thumbstick: 'Stick gauche', trigger: 'Gâchette gauche', squeeze: 'Grip gauche', x: 'X', y: 'Y' },
-    right: { thumbstick: 'Stick droit', trigger: 'Gâchette droite', squeeze: 'Grip droit', a: 'A', b: 'B' },
-};
+/** Names of the buttons, in the current language */
+function buttonNames(hand: Hand): Partial<Record<HelpButton, string>> {
+    return hand === 'left'
+        ? { thumbstick: t('btn.leftStick'), trigger: t('btn.leftTrigger'), squeeze: t('btn.leftGrip'), x: 'X', y: 'Y' }
+        : { thumbstick: t('btn.rightStick'), trigger: t('btn.rightTrigger'), squeeze: t('btn.rightGrip'), a: 'A', b: 'B' };
+}
 const BUTTON_COLORS: Record<HelpButton, string> = {
     thumbstick: '#6fb3ff', trigger: '#c49bff', squeeze: '#7fd68f',
     a: '#ffb27a', b: '#ffb27a', x: '#ffb27a', y: '#ffb27a',
@@ -207,7 +210,7 @@ function drawLabels(
         ctx.textAlign = align;
         ctx.fillStyle = BUTTON_COLORS[button];
         ctx.font = 'bold 15px sans-serif';
-        ctx.fillText(BUTTON_NAMES[hand][button] ?? button, textX, titleY);
+        ctx.fillText(buttonNames(hand)[button] ?? button, textX, titleY);
         ctx.fillStyle = '#e8e8e8';
         ctx.font = '13px sans-serif';
         lines.forEach((line, i) => ctx.fillText(line, textX, titleY + 18 + i * 16));
@@ -220,9 +223,9 @@ function drawEditModeSection(ctx: CanvasRenderingContext2D, top: number): void {
     const edit = getControlHints('right', EDIT_CONTEXT);
     const floors = getControlHints('right', EDIT_FLOORS_CONTEXT);
     const rows: [string, string][] = [
-        ['Stick droit', `Config : ${edit.thumbstick} — Étages : ${floors.thumbstick}`],
-        ['Gâchette droite', `${edit.trigger}`],
-        ['B', `Config : ${edit.b} — Étages : ${floors.b}`],
+        [t('btn.rightStick'), t('help.editStick', { config: edit.thumbstick ?? '', floors: floors.thumbstick ?? '' })],
+        [t('btn.rightTrigger'), `${edit.trigger}`],
+        ['B', t('help.editStick', { config: edit.b ?? '', floors: floors.b ?? '' })],
     ];
 
     ctx.strokeStyle = '#333a44';
@@ -235,7 +238,7 @@ function drawEditModeSection(ctx: CanvasRenderingContext2D, top: number): void {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffee44';
     ctx.font = 'bold 15px sans-serif';
-    ctx.fillText('En mode édition (A) · la main droite pilote les panneaux', LABEL_MARGIN, top + 24);
+    ctx.fillText(t('help.editTitle'), LABEL_MARGIN, top + 24);
 
     let y = top + 46;
     for (const [name, text] of rows) {
@@ -259,10 +262,10 @@ export function drawControlsHelp(ctx: CanvasRenderingContext2D): void {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 22px sans-serif';
-    ctx.fillText('Contrôles', LABEL_MARGIN, 36);
+    ctx.fillText(t('help.title'), LABEL_MARGIN, 36);
     ctx.fillStyle = '#888';
     ctx.font = '13px sans-serif';
-    ctx.fillText('Main gauche : minimap et déplacement · main droite : vue, étages, réglages', LABEL_MARGIN + 120, 35);
+    ctx.fillText(t('help.subtitle'), LABEL_MARGIN + 120, 35);
 
     const rightCtrlX = LEFT_CTRL_X + CTRL_W * CTRL_SCALE + CTRL_GAP;
     const sides: [Hand, number][] = [['left', LEFT_CTRL_X], ['right', rightCtrlX]];

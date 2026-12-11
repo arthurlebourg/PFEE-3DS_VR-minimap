@@ -83,8 +83,9 @@ On launch, the start screen lets you pick a model from `models/`, an optional sa
 | Display modes | Whole floor, current room only, or current room and its neighbours |
 | Floor navigation | Point at a floor of the minimap to teleport there, or go up / down floor by floor |
 | Edit mode | Config panel (desktop HTML overlay or VR panel) to tune the detection parameters, rebuild the map, move floors and tweak the 3D minimap |
-| VR menu | Controls help, replay the tutorial, change map |
+| VR menu | Controls help, replay the tutorial, language, change map |
 | Tutorial | Short first-launch tutorial in VR (moving, minimap, menu and edit mode) |
+| Language | Whole interface in French or English: 🌐 button (start screen, bottom left of the scene, edit panel), `L` key, or the VR menu. Remembered per browser, defaults to the browser's language |
 | Feedback | Haptic feedback and short messages above the hand for VR actions |
 | Debug overlay | Grid showing the walkable cells, walls and stairs |
 
@@ -101,6 +102,8 @@ On launch, the start screen lets you pick a model from `models/`, an optional sa
 | `R` | Rebuild the map (edit mode only) |
 | `H` | Show / hide the debug overlay |
 | `G` | Debug overlay: show stairs only |
+| `B` | Toggle the minimap type (classic / whole building) |
+| `L` | Switch the language (French / English) |
 
 #### VR (Meta Quest Touch controllers)
 
@@ -119,7 +122,7 @@ The left hand is for the minimap and moving, the right hand for turning, floors 
 | Right | Trigger (hold) + thumbstick ↕ | Move ±n floors |
 | Right | Grip | Show / hide the debug grid |
 | Right | `A` | Enter / leave the edit mode |
-| Right | `B` | Open the menu (controls help, tutorial, change map) |
+| Right | `B` | Open the menu (controls help, tutorial, language, change map) |
 
 In the edit mode, the right controller drives the panel:
 
@@ -182,6 +185,10 @@ git merge dev --ff-only
 git tag -a v1.2.0 -m "v1.2.0"
 git push origin main --follow-tags
 ```
+
+# Translations
+
+Every text shown to the user goes through `t()` from [`src/i18n.ts`](src/i18n.ts), which holds the French and English dictionaries (the English one must have every key of the French one, `tsc` checks it). To add a text, add its key to both dictionaries and call `t('my.key', { var: value })`. Texts drawn on a canvas (VR panels, minimap, tutorial) are redrawn when the language changes: compare `getLangVersion()` with the one they were drawn at, or listen to `onLangChange()`. Console logs stay in English.
 
 # Detection testsuite
 

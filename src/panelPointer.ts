@@ -4,6 +4,7 @@ import type { PanelRegion, PanelTarget } from './configPanel.js';
 import { getConfigRows, setParamValue, toggleCategory, type EditModeState, type PanelAction } from './editMode.js';
 import { selectFloor, toggleAxisMode } from './floorAdjust.js';
 import type { Notify } from './feedback.js';
+import { t } from './i18n.js';
 
 /**
  * The right controller's ray on the VR edit panel, as a mouse: what it points at is selected (config list), the
@@ -97,7 +98,7 @@ export function createPanelPointer(
                 break;
             case 'axis':
                 toggleAxisMode(state.floors);
-                notify('right', 'tick', state.floors.axisMode === 'vertical' ? 'Axe : vertical' : 'Axe : horizontal');
+                notify('right', 'tick', state.floors.axisMode === 'vertical' ? t('axis.verticalShort') : t('axis.horizontalShort'));
                 break;
         }
         requestRedraw();

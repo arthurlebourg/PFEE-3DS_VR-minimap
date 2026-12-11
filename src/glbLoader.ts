@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { t } from './i18n.js';
 
 const loader = new GLTFLoader();
 
@@ -16,13 +17,13 @@ const MAX_SCALE_POWER = 6; // clamp so a degenerate/flat bounding box can't prod
  */
 export type ModelUnit = 'auto' | 'm' | 'cm' | 'mm' | 'in' | 'ft';
 
-/** Units that can be forced, with the scale that brings them to metres */
-export const MODEL_UNITS: { unit: Exclude<ModelUnit, 'auto'>; label: string; scale: number }[] = [
+/** Units that can be forced, with the scale that brings them to metres (label in the current language) */
+export const MODEL_UNITS: { unit: Exclude<ModelUnit, 'auto'>; readonly label: string; scale: number }[] = [
     { unit: 'm', label: 'm', scale: 1 },
     { unit: 'cm', label: 'cm', scale: 0.01 },
     { unit: 'mm', label: 'mm', scale: 0.001 },
-    { unit: 'in', label: 'pouces', scale: 0.0254 },
-    { unit: 'ft', label: 'pieds', scale: 0.3048 },
+    { unit: 'in', get label() { return t('unit.in'); }, scale: 0.0254 },
+    { unit: 'ft', get label() { return t('unit.ft'); }, scale: 0.3048 },
 ];
 
 // Guess a uniform scale factor that brings the model's raw bounding box into a plausible real world size
